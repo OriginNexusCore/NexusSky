@@ -52,6 +52,13 @@ public class ApiExceptionHandler {
         }
     }
 
+    /** 资源冲突（如客户端指定的事件 id 已存在且当前租户无权覆盖）。 */
+    public static class ConflictException extends RuntimeException {
+        public ConflictException(String message) {
+            super(message);
+        }
+    }
+
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<Object> notFound(NotFoundException e) {
         return body(HttpStatus.NOT_FOUND, e.getMessage());
@@ -65,6 +72,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<Object> forbidden(ForbiddenException e) {
         return body(HttpStatus.FORBIDDEN, e.getMessage());
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<Object> conflict(ConflictException e) {
+        return body(HttpStatus.CONFLICT, e.getMessage());
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class,

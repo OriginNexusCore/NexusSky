@@ -4,6 +4,7 @@ import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
 import io.aerofleet.cloud.mission.common.MissionUploadResult;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.tracking.FlightTrackStore;
 import io.aerofleet.mavlink.enums.MavEnums;
 import io.aerofleet.mavlink.messages.CommandLong;
@@ -218,47 +219,70 @@ public class AutoDispatchService {
 
     /**
      * 中止出警任务：标记记录为 ABORTED 并从活跃列表移除。
+     * <p>
+     * 2026-12-27 立项 H3：不可见（他租户/未归属）的记录与「不存在」同一处理（返回 null → 控制器 404），
+     * 且**不得**先移除再判——那会把别人的活跃出警记录偷偷移出活跃列表。
      *
      * @param dispatchId 派遣 ID
-     * @return 被中止的记录；不存在返回 null
+     * @return 被中止的记录；不存在或不可见返回 null
      */
     public DispatchRecord abortDispatch(String dispatchId) {
-        DispatchRecord record = activeRecords.remove(dispatchId);
-        if (record == null) {
+        DispatchRecord record = activeRecords.get(dispatchId);
+        if (record == null || !visible(record)) {
             log.warn("abort dispatch not found: dispatchId={}", dispatchId);
             return null;
         }
+        activeRecords.remove(dispatchId);
         record.markAborted();
         log.info("dispatch aborted: dispatchId={} alarmId={}", dispatchId, record.getAlarmId());
         return record;
     }
 
-    /** 获取出警历史（最新在前，最多 limit 条）。 */
+    /** 获取出警历史（最新在前，最多 limit 条；租户域下只含本租户记录）。 */
     public List<DispatchRecord> getHistory(int limit) {
         List<DispatchRecord> snapshot = new ArrayList<>(history);
+        if (!TenantContext.isGlobalScope()) {
+            snapshot.removeIf(r -> !visible(r));
+        }
         if (limit > 0 && snapshot.size() > limit) {
             return new ArrayList<>(snapshot.subList(0, limit));
         }
         return snapshot;
     }
 
-    /** 获取所有进行中的出警任务（不可变快照）。 */
+    /** 获取所有进行中的出警任务（不可变快照；租户域下只含本租户记录）。 */
     public List<DispatchRecord> getActiveRecords() {
-        return new ArrayList<>(activeRecords.values());
+        List<DispatchRecord> out = new ArrayList<>(activeRecords.values());
+        if (!TenantContext.isGlobalScope()) {
+            out.removeIf(r -> !visible(r));
+        }
+        return out;
     }
 
-    /** 按 ID 获取出警记录。 */
+    /** 按 ID 获取出警记录（不可见返回 null）。 */
     public DispatchRecord getRecord(String dispatchId) {
         DispatchRecord active = activeRecords.get(dispatchId);
         if (active != null) {
-            return active;
+            return visible(active) ? active : null;
         }
         for (DispatchRecord r : history) {
             if (r.getDispatchId().equals(dispatchId)) {
-                return r;
+                return visible(r) ? r : null;
             }
         }
         return null;
+    }
+
+    /**
+     * 出警记录对当前调用者是否可见（2026-12-27 立项 H3）：全局域全见；
+     * 租户域仅本租户派发的记录（tenantId 为 null 的记录只对全局可见）。
+     */
+    private static boolean visible(DispatchRecord r) {
+        Integer caller = TenantContext.getEffectiveTenantId();
+        if (caller == null) {
+            return true;
+        }
+        return r.getTenantId() != null && r.getTenantId().equals(caller);
     }
 
     /** 获取自动出警配置。 */
@@ -398,6 +422,8 @@ public class AutoDispatchService {
         DispatchRecord record = new DispatchRecord(
                 dispatchId, alarmId, triggerTime, lat, lon,
                 result.getStatus().name(), result.getDispatchedDrones());
+        // 2026-12-27 立项 H3：记下派发时的租户归属（全局域/NO_ACCESS → null）
+        record.setTenantId(TenantContext.getWritableTenantId());
         if (result.getStatus() != DispatchResult.Status.NO_DRONE) {
             activeRecords.put(dispatchId, record);
         }

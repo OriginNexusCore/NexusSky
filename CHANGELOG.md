@@ -1,5 +1,47 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(security): 租户面收口（H1–H4：TenantFilter fail-closed + sysid body/query 统一守卫 + 资源 ID 归属 + 报警跨租户 upsert 409）
+
+2026-12-27 立项与裁决（`docs/decisions-2026-12-27-tenant-surface-hardening.md`）的 H1–H4 落地。
+基线 5 路只读审计（master `8d9fb37e`）：2026-12-21 安全复审清单部分已过期（regulator×3 / edge /
+video-fusion 已被后续 PR 修好），本次收口真正残留的缺口；功能类 3 项（空域预约 AIRSPACE / 监控四态 /
+调度 FAILED+retry）核实已解决，多副本 HA 判为「现阶段不做」维持 D3 闸门。
+
+- **H1 TenantFilter 非整数 tenant_id → fail-closed**：`applyJwtScope` 捕获 `NumberFormatException` 后按
+  「缺 tenant_id」同一口径走 `resolveTenantScope(null, role)`（ADMIN→全局，其余→`NO_ACCESS`）；旧实现
+  吞异常不设上下文，null 被全仓当全局域（防非 ADMIN 令牌越权看全租户）。`TenantFilterTest` +2。
+- **H2 设备寻址租户可见性统一收口**：
+  - 新 `TenantVisibilityGuard`（唯一口径组件）：设备 Key 绑定 > `NO_ACCESS` 恒不可见 > 全局域全见 >
+    否则 `DeviceRegistry.get(sysid) != null`；`requireVisible` 不可见/不存在同一 404 文案
+    `sysid N unknown or not visible`。
+  - `SysidVisibilityInterceptor` 增补查询参数 `?sysid=`（可解析为 int 时按路径同口径；解析不出交回控制器 400）。
+  - 新 `SysidVisibilityBodyAdvice`（`RequestBodyAdvice`）：请求体顶层 `sysid`/`sysids`/`targetSysids` 逐项
+    `requireVisible`（严格口径）；全局域（dev/test/后台线程）跳过；`sysid <= 0` 跳过；`@SysidCheckExempt`
+    显式豁免（全仓仅 `POST /api/v1/auth/api-key`：设备 Key 自有 403/404/400 契约）。
+  - 补 7 处缺口：调度预约（POST 走 advice；GET 列表按可见性过滤）、热成像任务（POST advice；GET
+    `/{taskId}` 按 task.sysid 可见性 404）、多光谱任务（同）、Mesh 载荷 `targetSysids` 逐项 strict 校验
+    （不可见 404 且不下发任何帧）、ROC 席位绑定 `sysids`（advice + `bindFleet` 租户可见判定）、
+    拦截日志（按设备可见性过滤）、维护记录/计划/预测（按可见性过滤；`POST`/`PUT` 校验 body sysid 与
+    既有记录 sysid）。
+- **H3 资源 ID 归属**（口径：创建时记 `tenantId`；全局域全见；租户域仅本租户；不可见与不存在同一响应）：
+  - `emergency-command`：`EmergencyCommand.tenantId`（工作流 createCommand 记入；get/list/assess/deploy/
+    execute/evaluate/close/transitionPhase 统一可见性过滤；不可见 → get/history 404、动作 400 沿用既有契约）。
+  - `autodispatch`：`DispatchRecord.tenantId` + V53 `dispatch_history.tenant_id`（`ADD COLUMN IF NOT EXISTS`，
+    历史行 NULL 仅全局可见）；`history`/`active` 按租户过滤；`abortDispatch` 先判可见再移除
+    （不可见 → 404，不得偷移活跃记录）。
+  - `vision/jobs/{jobId}`：按 `job.sysid` 的 `guard.isVisible` 判定（不可见 404 同 unknown job）。
+  - `roc/seats/*`：`Seat.tenantId`（create 记入）；`listSeats` 过滤；`view`/`bindFleet`/`targetsOf`/incidents
+    经 `seat()` 可见性（不可见按「unknown seat」同响应）；同名冲突只在可见席位内判（不借报错探测他租户席位）。
+- **H4 报警事件 upsert 跨租户覆盖 → 409**：`AlarmEventStore.store` 在租户域下拒绝覆盖「既有行 tenantId
+  不等于调用者租户」的事件（含 NULL 历史行），同租户重放保留、全局管理员不受限；`ApiExceptionHandler`
+  新增 `ConflictException` → 409 `{"error":"..."}`。
+- **文档**：新 `docs/decisions-2026-12-27-tenant-surface-hardening.md`（四个词 + 逐项裁决 + 契约/口径/边界/约束）；
+  `docs/security-design.md` §4.5 覆盖边界更新；README 文档篇数 64→65；CHANGELOG 小节数 382→383。
+- **测试**：新增 `TenantVisibilityGuardTest`(5) / `SysidVisibilityBodyAdviceTest`(6) /
+  `SysidCheckExemptCoverageTest`(1) / `VisionJobTenantTest`(3) / `TenantSurfaceChainTest`(13，链级
+  MockMvc) + `TenantFilterTest` +2 + `AlarmEventStoreTest` +2。全量实测：Java **6803**
+  （cloud-backend **4510**）；前端 727 不变。
+
 ## [Unreleased] — feat(emergency): M9 编排引擎四集成端口接线（mesh/cell/sat/terrain 云端实现）
 
 2026-12-26 收口复核报告「M9 四端口」遗留项：此前 OrchestrationEngine 的 mesh/cell/sat/terrain 四个集成端口在云端宿主里传 null，引擎对应动作只能记日志。
@@ -4714,7 +4756,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-27 共有 382 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-27 共有 383 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5206,7 +5248,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 382 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 383 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

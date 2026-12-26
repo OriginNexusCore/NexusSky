@@ -3,6 +3,7 @@ package io.aerofleet.cloud.api.controller;
 import io.aerofleet.cloud.api.exception.ClientErrorBodies;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.cloud.vision.CaptureService;
 import io.aerofleet.cloud.vision.OrbitJobManager;
 import io.aerofleet.cloud.vision.OrbitService;
@@ -36,13 +37,23 @@ public class VisionController {
     private final OrbitService orbit;
     private final OrbitJobManager orbitJobs;
     private final TargetTracker tracker;
+    private final TenantVisibilityGuard visibilityGuard;
 
+    /** 兼容旧单测构造（无 registry 的守卫：全局域恒可见，租户域恒不可见）。 */
     public VisionController(CaptureService capture, OrbitService orbit,
                             OrbitJobManager orbitJobs, TargetTracker tracker) {
+        this(capture, orbit, orbitJobs, tracker, new TenantVisibilityGuard(null));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public VisionController(CaptureService capture, OrbitService orbit,
+                            OrbitJobManager orbitJobs, TargetTracker tracker,
+                            TenantVisibilityGuard visibilityGuard) {
         this.capture = capture;
         this.orbit = orbit;
         this.orbitJobs = orbitJobs;
         this.tracker = tracker;
+        this.visibilityGuard = visibilityGuard;
     }
 
     /**
@@ -115,7 +126,8 @@ public class VisionController {
     @GetMapping("/jobs/{jobId}")
     public ResponseEntity<Map<String, Object>> job(@PathVariable("jobId") String jobId) {
         OrbitJobManager.OrbitJob j = orbitJobs.get(jobId);
-        if (j == null) {
+        // 2026-12-27 立项 H3：任务归属按目标设备的租户可见性判定；不可见与不存在同一响应（404）
+        if (j == null || !visibilityGuard.isVisible(j.sysid)) {
             return ResponseEntity.status(404).body(
                     Map.of("status", "error", "result", "unknown job " + jobId));
         }

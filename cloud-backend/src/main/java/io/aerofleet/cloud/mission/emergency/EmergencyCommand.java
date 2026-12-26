@@ -205,6 +205,8 @@ public final class EmergencyCommand {
     private volatile String evaluationResult;
     private volatile String summary;
     private volatile long closedTimeMs;
+    /** 租户归属（2026-12-27 立项 H3）：创建时由工作流写入；null=全局域创建（仅全局管理员可见）。 */
+    private volatile Integer tenantId;
 
     /**
      * 构造应急指挥命令。
@@ -252,6 +254,12 @@ public final class EmergencyCommand {
     public String getReporterName() { return reporterName; }
     public String getReporterContact() { return reporterContact; }
     public long getReceiveTimeMs() { return receiveTimeMs; }
+
+    /** 租户归属；null 表示全局域创建（仅全局管理员可见）。 */
+    public Integer getTenantId() { return tenantId; }
+
+    /** 包级可见：仅 {@link EmergencyCommandWorkflow} 写入。 */
+    void setTenantId(Integer tenantId) { this.tenantId = tenantId; }
 
     // =====================================================================
     // 可变字段

@@ -50,11 +50,15 @@ class TenantFilterTest {
     }
 
     private MockHttpServletRequest request(String token, Object tenantClaim) {
+        return request(token, tenantClaim, "OPERATOR");
+    }
+
+    private MockHttpServletRequest request(String token, Object tenantClaim, String role) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/users");
         request.addHeader("Authorization", "Bearer " + token);
         when(jwtDecoder.decode(token)).thenAnswer(invocation -> new Jwt(token,
                 Instant.now(), Instant.now().plusSeconds(300), Map.of("typ", "JWT"),
-                Map.of("tenant_id", tenantClaim, "role", "OPERATOR")));
+                Map.of("tenant_id", tenantClaim, "role", role)));
         return request;
     }
 
@@ -98,5 +102,35 @@ class TenantFilterTest {
                 inChain.set(TenantContext.getTenantId());
             }
         };
+    }
+
+    @Test
+    @DisplayName("tenant_id 非整数（OPERATOR）→ NO_ACCESS，不能当全局域（S1 fail-closed）")
+    void nonNumericTenantClaimIsNoAccessForNonAdmin() throws ServletException, IOException {
+        MockHttpServletRequest request = request("tok-bad-op", "abc", "OPERATOR");
+        AtomicReference<Integer> inChain = new AtomicReference<>();
+        FilterChain chain = capturingChain(inChain);
+
+        filter().doFilter(request, new MockHttpServletResponse(), chain);
+
+        // 变异收口：旧实现 catch(NumberFormatException) 不设上下文 ⇒ inChain 为 null
+        // ⇒ 全仓把 null 当全局管理员域，非 ADMIN 令牌能看全租户数据。
+        assertThat(inChain.get())
+                .as("非法 tenant_id 的 OPERATOR 必须落 NO_ACCESS（与缺 tenant_id 同口径）")
+                .isEqualTo(TenantContext.NO_ACCESS);
+    }
+
+    @Test
+    @DisplayName("tenant_id 非整数（ADMIN）→ 全局域（与缺 tenant_id 的 ADMIN 同口径）")
+    void nonNumericTenantClaimResolvesLikeMissingForAdmin() throws ServletException, IOException {
+        MockHttpServletRequest request = request("tok-bad-admin", "abc", "ADMIN");
+        AtomicReference<Integer> inChain = new AtomicReference<>();
+        FilterChain chain = capturingChain(inChain);
+
+        filter().doFilter(request, new MockHttpServletResponse(), chain);
+
+        assertThat(inChain.get())
+                .as("非法 tenant_id 视为无租户归属：ADMIN → 全局域 null")
+                .isNull();
     }
 }

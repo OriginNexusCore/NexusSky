@@ -318,6 +318,48 @@ class AlarmEventStoreTest {
     }
 
     @Test
+    @DisplayName("租户域重放他租户事件 id → 冲突异常且原行不被覆盖（S7）")
+    void crossTenantIdOverwriteIsRejected() {
+        AlarmEventStore store = createStore();
+        try {
+            io.aerofleet.cloud.security.TenantContext.setTenantId(7);
+            store.store(event("e-shared", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.WARN, 100L));
+            assertThat(store.getById("e-shared").getTenantId()).isEqualTo(7);
+
+            io.aerofleet.cloud.security.TenantContext.setTenantId(9);
+            AlarmEvent overwrite = event("e-shared", AlarmEvent.EventType.CUSTOM,
+                    AlarmEvent.Severity.CRITICAL, 999L);
+            assertThatThrownBy(() -> store.store(overwrite))
+                    .isInstanceOf(io.aerofleet.cloud.api.exception.ApiExceptionHandler.ConflictException.class);
+
+            io.aerofleet.cloud.security.TenantContext.setTenantId(7);
+            AlarmEvent kept = store.getById("e-shared");
+            assertThat(kept.getTenantId()).isEqualTo(7);
+            assertThat(kept.getEventType()).isEqualTo(AlarmEvent.EventType.FIRE);
+        } finally {
+            io.aerofleet.cloud.security.TenantContext.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("同租户重复写同 id 保留（幂等重试），全局管理员不受限")
+    void sameTenantOrGlobalOverwriteStillAllowed() {
+        AlarmEventStore store = createStore();
+        try {
+            io.aerofleet.cloud.security.TenantContext.setTenantId(7);
+            store.store(event("e-same", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.WARN, 100L));
+            store.store(event("e-same", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.CRITICAL, 200L));
+            assertThat(store.getById("e-same").getSeverity()).isEqualTo(AlarmEvent.Severity.CRITICAL);
+
+            io.aerofleet.cloud.security.TenantContext.clear(); // 全局管理员
+            store.store(event("e-same", AlarmEvent.EventType.CUSTOM, AlarmEvent.Severity.WARN, 300L));
+            assertThat(store.getById("e-same").getEventType()).isEqualTo(AlarmEvent.EventType.CUSTOM);
+        } finally {
+            io.aerofleet.cloud.security.TenantContext.clear();
+        }
+    }
+
+    @Test
     @DisplayName("scoped count 与 scoped query 同一容量窗口（差值→取页口径一致）")
     void scopedCountMatchesQueryTotal() {
         AlarmEventStore store = createStore();

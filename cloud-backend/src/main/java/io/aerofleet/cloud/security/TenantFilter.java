@@ -83,13 +83,20 @@ public class TenantFilter extends OncePerRequestFilter {
 
         try {
             Jwt jwt = jwtDecoder.decode(authHeader.substring(7));
-            Integer tenantId = parseTenantClaim(jwt.getClaim("tenant_id"));
             String role = jwt.getClaim("role");
+            Integer tenantId;
+            try {
+                tenantId = parseTenantClaim(jwt.getClaim("tenant_id"));
+            } catch (NumberFormatException e) {
+                // fail-closed（2026-12-27 安全审计 S1）：非整数 tenant_id 视同「无租户归属」，
+                // 走与缺 tenant_id 同一口径的 resolveTenantScope（ADMIN→全局，其余→NO_ACCESS）。
+                // 旧实现吞掉异常不设上下文，null 会被全仓当作全局域 ⇒ 非 ADMIN 令牌也能看全租户。
+                log.debug("TenantFilter tenant_id 不是合法整数，按无租户归属处理: {}", e.getMessage());
+                tenantId = null;
+            }
             TenantContext.setTenantId(TenantContext.resolveTenantScope(tenantId, role));
         } catch (JwtException e) {
             log.debug("TenantFilter JWT 解析失败（不阻断请求，由认证链处理）: {}", e.getMessage());
-        } catch (NumberFormatException e) {
-            log.debug("TenantFilter tenant_id 不是合法整数（不阻断请求）: {}", e.getMessage());
         }
     }
 

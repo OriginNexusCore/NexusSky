@@ -29,6 +29,7 @@ import static io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestExc
 import static io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 
 /**
  * 维护管理 REST API（P1-2 维护管理）。
@@ -52,6 +53,7 @@ public class MaintenanceController {
     private static final Logger log = LoggerFactory.getLogger(MaintenanceController.class);
 
     private final PredictiveMaintenanceService predictionService;
+    private final TenantVisibilityGuard visibilityGuard;
 
     /** 维护记录存储：id -> record（repository 不可用时的内存后备）。 */
     private final Map<String, MaintenanceRecord> records = new ConcurrentHashMap<>();
@@ -87,8 +89,16 @@ public class MaintenanceController {
         idSeq.set(max + 1);
     }
 
+    /** 兼容旧单测构造（无 registry 的守卫：全局域恒可见，租户域恒不可见）。 */
     public MaintenanceController(PredictiveMaintenanceService predictionService) {
+        this(predictionService, new TenantVisibilityGuard(null));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MaintenanceController(PredictiveMaintenanceService predictionService,
+                                 TenantVisibilityGuard visibilityGuard) {
         this.predictionService = predictionService;
+        this.visibilityGuard = visibilityGuard;
     }
 
     /**
@@ -121,12 +131,15 @@ public class MaintenanceController {
                 entities = repository.findAllByOrderByIdAsc();
             }
             return entities.stream().map(MaintenanceRecordEntity::toRecord)
+                    // 2026-12-27 立项 H2：租户域下只返回本租户可见设备的记录（全局管理员全量）
+                    .filter(r -> visibilityGuard.isVisible(r.getSysid()))
                     .limit(max)
                     .collect(Collectors.toList());
         }
         return records.values().stream()
                 .filter(r -> sysid == null || r.getSysid() == sysid)
                 .filter(r -> status == null || r.getStatus().name().equalsIgnoreCase(status))
+                .filter(r -> visibilityGuard.isVisible(r.getSysid()))
                 .sorted(Comparator.comparing(MaintenanceRecord::getId))
                 .limit(max)
                 .collect(Collectors.toList());
@@ -166,6 +179,8 @@ public class MaintenanceController {
         if (body.getSysid() <= 0) {
             throw new BadRequestException("sysid must be positive");
         }
+        // 2026-12-27 立项 H2：跨租户 sysid 按「不存在」拒绝（与请求体统一守卫同口径）
+        visibilityGuard.requireVisible(body.getSysid());
         if (body.getComponentType() == null) {
             throw new BadRequestException("componentType is required");
         }
@@ -213,6 +228,10 @@ public class MaintenanceController {
         if (existing == null) {
             throw new NotFoundException("maintenance record not found: " + id);
         }
+        // 2026-12-27 立项 H2：既有记录的目标设备不可见 → 与不存在同一响应（404），防跨租户改记录
+        if (!visibilityGuard.isVisible(existing.getSysid())) {
+            throw new NotFoundException("maintenance record not found: " + id);
+        }
         if (body == null) {
             throw new BadRequestException("update body is required");
         }
@@ -257,7 +276,10 @@ public class MaintenanceController {
     @Operation(summary = "获取所有预测性维护建议", description = "返回机队中所有无人机的预测性维护建议列表。")
     @GetMapping("/predictions")
     public List<MaintenancePrediction> getPredictions() {
-        return predictionService.predictAll();
+        // 2026-12-27 立项 H2：租户域下只返回本租户可见设备的预测（全局管理员全量）
+        return predictionService.predictAll().stream()
+                .filter(p -> visibilityGuard.isVisible(p.getSysid()))
+                .toList();
     }
 
     /**
@@ -288,11 +310,14 @@ public class MaintenanceController {
                     .stream().map(MaintenanceRecordEntity::toRecord).toList());
             all.sort(Comparator.comparing(
                     r -> r.getScheduledDate() == null ? LocalDate.MAX : r.getScheduledDate()));
-            return all.stream().limit(max).toList();
+            return all.stream()
+                    .filter(r -> visibilityGuard.isVisible(r.getSysid()))
+                    .limit(max).toList();
         }
         return records.values().stream()
                 .filter(r -> r.getStatus() == MaintenanceRecord.Status.SCHEDULED
                         || r.getStatus() == MaintenanceRecord.Status.IN_PROGRESS)
+                .filter(r -> visibilityGuard.isVisible(r.getSysid()))
                 .sorted(Comparator.comparing(
                         r -> r.getScheduledDate() == null ? LocalDate.MAX : r.getScheduledDate()))
                 .limit(max)

@@ -423,13 +423,31 @@ SSE 的 `Authorization` 头问题（`EventSource` 带不了自定义头，故 pr
 「绑定单台设备」只是签发时的描述，全仓没有任何执行点——一把绑单机的 Key 可以操作整个租户的设备。
 现在守卫对此强制：绑定设备之外的任何 sysid（包括同租户的其它设备）一律 404。
 
-**覆盖边界**：只看路径变量。sysid 放在请求体或查询参数里的端点（如 `POST /radar/config`、
-`POST /regulator/verify`、`POST /scheduling/reservations`）与「资源 ID 间接控制设备」类端点
-（应急指令 / 编排计划 / 自动出警等 `.../{id}/...`）不经此处，由各控制器/服务自行校验——其中
-`DroneCommandService.resolveTarget` 对所有经它下发的 MAVLink 命令有租户 fail-closed 第二道防线，
-但 regulator / scheduling / edge / thermal / video-fusion 等服务仍无补偿检查（2026-12-21 安全
-复审清单，待后续专项收口）。回归测试：`SysidVisibilityInterceptorTest`（规则 12 例 + 真实 MVC
-拦截器链 6 例）。
+**覆盖边界（2026-12-27 立项 H2 收口后）**：
+
+- **路径 `{sysid}` + 查询 `?sysid=`**：都由 `SysidVisibilityInterceptor` 统一守卫（查询参数解析不出 int
+  时交回控制器 400；已登记但不可见/设备 Key 不符 → 404；未登记/基础设施放行）。
+- **请求体 `sysid` / `sysids` / `targetSysids`**：由 `SysidVisibilityBodyAdvice`（`RequestBodyAdvice`）
+  统一校验——严格口径（未登记/不可见一律 404），全局域（dev/test/后台线程）直接跳过；
+  `@SysidCheckExempt(reason = "…")` 为显式豁免，全仓仅 1 处：`POST /api/v1/auth/api-key`
+  （设备 Key 签发自有 403/404/400 契约）。新端点无需记得调用即自动受保护。
+- **唯一口径组件** `TenantVisibilityGuard`（`isVisible` / `requireVisible`）：设备 Key 绑定 →
+  `NO_ACCESS` 恒不可见 → 全局域全见 → 否则 `DeviceRegistry.get(sysid) != null`（严格：未登记/不可见均不可见）。
+  新代码一律走该组件并用于列表过滤（调度预约快照、热成像/多光谱任务详情、拦截日志、维护记录/计划/预测）。
+- **资源 ID 归属（立项 H3）**：`emergency-command`（`EmergencyCommand.tenantId`）、`autodispatch`
+  （`DispatchRecord.tenantId` + V53 `dispatch_history.tenant_id`）、`roc/seats`（`Seat.tenantId`）
+  按「创建时记租户、不可见与不存在同一响应」隔离；`GET /vision/jobs/{jobId}` 按 `job.sysid`
+  的守卫可见性判定。`emergency/orch` 主路径已有租户校验（`planTenantMap` + DB tenant_id），
+  null-tenant 计划（全局管理员启动 / MAVLink 隐式创建 / 历史行）仍按既定语义放行（见遗留）。
+- **仍登记的边界（不隐瞒）**：`TelemetrySnapshotListener` 任意 HEARTBEAT 即注册设备（prod/staging
+  有 `deviceWhitelistEnabled=true` 兜底，dev 无上限）；`DeviceProvisioning` 的
+  `GET /devices/unassigned` 未按租户过滤、`PUT /devices/{sysid}/tenant` 跨租户 403 而 POST/DELETE
+  用 404 掩蔽；geofence breaches 按围栏租户过滤（调度线程对全体无人机生成事件，租户自己围栏的
+  越界历史可能带他租户无人机信息）；`POST /alarms/events` 同租户 id 重放仍允许覆盖（跨租户已 409）。
+- 回归测试：`SysidVisibilityInterceptorTest`（规则 12 例 + 真实 MVC 拦截器链 6 例）、
+  `TenantVisibilityGuardTest`、`SysidVisibilityBodyAdviceTest`、`TenantSurfaceChainTest`（链级：
+  body/query sysid 404、列表过滤、资源 ID 归属、报警 upsert 409、ApiKey 豁免回归）、
+  `VisionJobTenantTest`、`TenantFilterTest`（非整数 tenant_id → 缺 tenant 同口径）。
 
 ## 5. 加密方案
 

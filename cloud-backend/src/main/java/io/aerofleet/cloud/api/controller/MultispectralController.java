@@ -3,9 +3,11 @@ package io.aerofleet.cloud.api.controller;
 import io.aerofleet.cloud.api.exception.ClientErrorBodies;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.cloud.vision.MultispectralTaskService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,9 +36,18 @@ public class MultispectralController {
     private static final Logger log = LoggerFactory.getLogger(MultispectralController.class);
 
     private final MultispectralTaskService service;
+    private final TenantVisibilityGuard visibilityGuard;
 
+    /** 兼容旧单测构造（无 registry 的守卫：全局域恒可见，租户域恒不可见）。 */
     public MultispectralController(MultispectralTaskService service) {
+        this(service, new TenantVisibilityGuard(null));
+    }
+
+    @Autowired
+    public MultispectralController(MultispectralTaskService service,
+                                   TenantVisibilityGuard visibilityGuard) {
         this.service = service;
+        this.visibilityGuard = visibilityGuard;
     }
 
     /** FR-27 创建多光谱任务。 */
@@ -71,7 +82,8 @@ public class MultispectralController {
     @GetMapping("/tasks/{taskId}")
     public ResponseEntity<Map<String, Object>> getTask(@PathVariable("taskId") String taskId) {
         MultispectralTaskService.MultispectralTask task = service.get(taskId);
-        if (task == null) {
+        // 2026-12-27 立项 H2：任务按目标设备的租户可见性判定；不可见与不存在同一响应（404）
+        if (task == null || !visibilityGuard.isVisible(task.sysid)) {
             return ResponseEntity.status(404).body(
                     Map.of("error", "task " + taskId + " not found"));
         }

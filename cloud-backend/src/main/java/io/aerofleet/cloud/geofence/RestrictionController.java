@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * 限飞区 REST API：限飞区列表查询、缓存状态、手动刷新、拦截日志查询。
@@ -42,10 +44,19 @@ public class RestrictionController {
 
     private final RestrictionCacheManager cacheManager;
     private final InterceptLogStore logStore;
+    private final TenantVisibilityGuard visibilityGuard;
 
+    /** 兼容旧单测构造（无 registry 的守卫：全局域恒可见，租户域恒不可见）。 */
     public RestrictionController(RestrictionCacheManager cacheManager, InterceptLogStore logStore) {
+        this(cacheManager, logStore, new TenantVisibilityGuard(null));
+    }
+
+    @Autowired
+    public RestrictionController(RestrictionCacheManager cacheManager, InterceptLogStore logStore,
+                                 TenantVisibilityGuard visibilityGuard) {
         this.cacheManager = cacheManager;
         this.logStore = logStore;
+        this.visibilityGuard = visibilityGuard;
     }
 
     // =====================================================================
@@ -139,6 +150,10 @@ public class RestrictionController {
 
         List<Map<String, Object>> items = new ArrayList<>();
         for (InterceptLog entry : logs) {
+            // 2026-12-27 立项 H2：拦截日志按设备租户可见性过滤（带 ?sysid= 另有查询拦截器兜底）
+            if (!visibilityGuard.isVisible(entry.getSysid())) {
+                continue;
+            }
             items.add(interceptLogToMap(entry));
         }
 

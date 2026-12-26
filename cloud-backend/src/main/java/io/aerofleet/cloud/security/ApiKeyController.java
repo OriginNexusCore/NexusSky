@@ -108,6 +108,7 @@ public class ApiKeyController {
      */
     @PostMapping
     @RequireRole(Role.ADMIN)
+    @SysidCheckExempt(reason = "设备 Key 签发自有契约：跨租户 403、未登记 404、非法 400（见下方设备 Key 分支）")
     public ResponseEntity<Map<String, Object>> createApiKey(@RequestBody Map<String, Object> body) {
         if (apiKeyRepository == null) {
             return errorResponse(HttpStatus.SERVICE_UNAVAILABLE,

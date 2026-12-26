@@ -44,7 +44,8 @@ import java.util.Map;
  * 同一套转换器取值，且<b>解析不出来一律拒绝</b>——全仓 {@code {sysid}} 路径变量都是 int，
  * 解析不出来的请求控制器本来也绑不上。
  * <p>
- * <b>只看路径变量</b>：sysid 放在请求体或查询参数里的端点不经此处，由各控制器/服务自行校验。
+ * <b>覆盖路径变量 + 查询参数</b>（2026-12-27 立项 H2）：路径 {@code {sysid}} 与查询 {@code ?sysid=}
+ * 都按上述口径守卫；请求体里的 sysid 由 {@link SysidVisibilityBodyAdvice} 统一校验（不经此处）。
  * 租户上下文由过滤器链写入、拦截器只读；异步派发（SSE）线程上上下文可能为空，此时按「无租户域」放行
  * ——真正的校验已在首个请求派发完成。
  */
@@ -69,11 +70,21 @@ public class SysidVisibilityInterceptor implements HandlerInterceptor {
             return true;
         }
         Object raw = sysidPathVariable(request);
+        boolean fromQuery = false;
+        if (raw == null) {
+            // 2026-12-27 立项 H2：查询参数 ?sysid= 也按同一口径守卫（过滤类 GET 端点）。
+            raw = request.getParameter("sysid");
+            fromQuery = raw != null;
+        }
         if (raw == null) {
             return true;
         }
         Integer sysid = parseSysid(raw);
         if (sysid == null) {
+            if (fromQuery) {
+                // 查询参数解析不出 int：控制器本来就会 400，交回控制器（不改 400 语义）
+                return true;
+            }
             reject(request, response, null);
             return false;
         }

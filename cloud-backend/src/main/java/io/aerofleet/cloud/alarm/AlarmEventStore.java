@@ -93,6 +93,7 @@ public class AlarmEventStore {
         if (event.getTenantId() == null) {
             event.setTenantId(TenantContext.getWritableTenantId());
         }
+        rejectCrossTenantOverwrite(event);
         repository.save(event);
         cachedCount.incrementAndGet();
         // 驱逐超容量事件：按时间戳正序（最旧在前），删除超出容量的部分
@@ -108,6 +109,28 @@ public class AlarmEventStore {
         }
         log.debug("alarm event stored: id={} type={} total={}",
                 event.getId(), event.getEventType(), cachedCount.get());
+    }
+
+    /**
+     * 拒绝跨租户 upsert 覆盖（2026-12-27 安全审计 S7）。
+     * <p>
+     * {@code POST /alarms/events} 接受客户端自带 id，而 {@code repository.save} 按 id merge：
+     * 租户 B 若拿着租户 A 的事件 id 调进来，会把该行的内容与租户归属一起覆盖。
+     * 口径：租户域调用者不得覆盖「既有行的 tenantId 不等于自己租户」的行（含 tenantId 为 NULL 的历史行）；
+     * 同租户重复写保留（幂等重试）；全局管理员（effective tenant == null）不受限。
+     */
+    private void rejectCrossTenantOverwrite(AlarmEvent event) {
+        Integer callerTenant = TenantContext.getEffectiveTenantId();
+        if (callerTenant == null || repository == null || event.getId() == null) {
+            return;
+        }
+        AlarmEvent existing = repository.findById(event.getId()).orElse(null);
+        if (existing != null && !callerTenant.equals(existing.getTenantId())) {
+            log.warn("拒绝跨租户覆盖报警事件: id={} callerTenant={} existingTenant={}",
+                    event.getId(), callerTenant, existing.getTenantId());
+            throw new io.aerofleet.cloud.api.exception.ApiExceptionHandler.ConflictException(
+                    "alarm event id already exists");
+        }
     }
 
     /**

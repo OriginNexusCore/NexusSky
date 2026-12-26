@@ -34,6 +34,8 @@ public class DispatchRecord {
     private volatile long abortTime;
     /** 完成时间戳（毫秒，0 表示未完成）。 */
     private volatile long completeTime;
+    /** 租户归属（2026-12-27 立项 H3）：派发时记下；null=全局域/未归属（仅全局管理员可见）。 */
+    private volatile Integer tenantId;
 
     public DispatchRecord(String dispatchId, String alarmId, long triggerTime,
                           double lat, double lon, String status,
@@ -97,6 +99,14 @@ public class DispatchRecord {
 
     public void setCompleteTime(long completeTime) {
         this.completeTime = completeTime;
+    }
+
+    public Integer getTenantId() {
+        return tenantId;
+    }
+
+    public void setTenantId(Integer tenantId) {
+        this.tenantId = tenantId;
     }
 
     /** 标记出警任务已中止。 */
