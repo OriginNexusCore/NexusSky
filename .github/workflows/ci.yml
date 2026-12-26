@@ -117,6 +117,10 @@ jobs:
           # 此前"发布链路整段缺失"在 CI 上是全绿的——常规构建不需要发布配置，
           # 缺了要到真发布那天才炸。
           python3 scripts/check-release-config.py --self-test
+          # 发布 notes 提取（2026-12-27）：release.yml 原先内嵌的 awk 从未命中过任何小节，
+          # 且发布工作流自建立起零运行——缺陷没有机会暴露。提取逻辑脚本化并在这里自测，
+          # 免得下一次真发布又替它交学费。
+          python3 scripts/extract-release-notes.py --self-test
           # 零外引用 getter 清单（2026-10-30 落地，审计 §12.3）：**report-only**，恒退 0。
           # 自测要证明两件事：四档归类正确 + "有候选也退 0"这条承诺本身。
           python3 scripts/list-unreferenced-getters.py --self-test
