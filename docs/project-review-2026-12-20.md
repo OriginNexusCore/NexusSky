@@ -325,7 +325,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - 测试数量：rebase 到 #444/#445/#447/#449 后 cloud-backend 4365，Java 总 **6642**；前端 **708**。
 - 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁、YAML 解析与 `check-test-count-docs.py --frontend-json` 均通过；仍**未跑 Playwright 全量**。分支已 rebase 到 `950e824e` 并 push，PR 已开（#448），CI 首轮反馈两处：`Integration Tests`（Pass C 引导 ADMIN 从租户 1 改为全局管理员，否则审计链校验按预期 403）与 `Mutation baseline gate`（security 包新增代码带来存活变异体，补 `RoleInterceptor.preHandle` 返回值直调与 `ApiKeyScopes` 尾部斜杠归一化断言）。
 
-**仍未闭合（不要被“已修”状态误读）**：生产体量备份恢复演练/实测 RTO、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。（master required checks 漏项已于 2026-12-26 经 #466 补齐 `PR Title Check` 并入分支保护，并新增 `docs/release-runbook.md`。）下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
+**仍未闭合（不要被“已修”状态误读）**：生产体量备份恢复演练/实测 RTO、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 OneClick 失败路径、调度 retry 等。（master required checks 漏项已于 2026-12-26 经 #466 补齐 `PR Title Check` 并入分支保护，并新增 `docs/release-runbook.md`；M9 集成端口已于 2026-12-26 经 #471 接线，见 §16。）下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
 
 ## 10. 后续 P1 正确性批次（2026-12-22）
 
@@ -334,7 +334,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **调度失败重试真正重派**：`TaskAssignmentService` 新增 `failedTasks` 失败态标记；`retryTask` 只接受失败任务，先移除为查询保留的旧 `AssignmentResult` 再调用分配，因此会重新入队、重新发布分配帧并可选到新机；无可分配机时恢复旧记录、不消耗重试次数。取消/完成后清除失败标记。新增 `TaskAssignmentServiceTest` 2 例。
 - **一键应急编排失败不再假成功**：`EmergencyCommandPhase` 新增 `FAILED` 终态（仅 DEPLOYED/EXECUTING 可转入，CLOSED/FAILED 都无后继）；`OneClickEmergencyResponse.execute` 先启动编排、成功后才进 `EXECUTING`，失败时转 FAILED 并记录失败；编排成功但执行阶段推进竞态失败会 `abort(planId)` 再转 FAILED；`AlarmController` 对此返回 `status=FAILED` 与失败消息。新增/调整 `EmergencyCommandPhaseTest`、`OneClickEmergencyResponseTest`、`AlarmControllerTest` 共 3 个用例（并修正既有合法后继集合断言）。
 - **验证**：定向 7 个测试类通过；cloud-backend 全量 **4389/4389**，Java 全仓 **6666/6666**（832 个测试类），`BUILD SUCCESS`。Vitest 无前端改动，仍 **718/718**（63 个文件，#451 后口径）。文档计数 6666/4389 已同步。
-- **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；M9 端口；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks（已于 2026-12-26 经 #466 补齐 `PR Title Check` 并入分支保护并新增 `docs/release-runbook.md`；`autoDeploy` 亦在 #456 已改为从可见在线设备选取）。（其中 `autoDeploy`/DroneLock/语音对讲已在 §11 处理；语音对讲为 fail-closed）
+- **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks（已于 2026-12-26 经 #466 补齐 `PR Title Check` 并入分支保护并新增 `docs/release-runbook.md`；`autoDeploy` 亦在 #456 已改为从可见在线设备选取）。（其中 `autoDeploy`/DroneLock/语音对讲已在 §11 处理；语音对讲为 fail-closed；M9 端口已于 2026-12-26 经 #471 接线，见 §16）
 
 ## 11. 一键分配与远程动作真实性批次（2026-12-22）
 
@@ -344,7 +344,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **DroneLock 真实下发与守卫**：`DroneLockService` 注入 `DroneCommandService`；`DISARM`→`disarm`、`FORCE_LAND`→新增 `land`（NAV_LAND）、`RETURN_TO_LAUNCH`→`rtl`，仅 ACCEPTED ACK 后记锁；离线/被拒/超时由控制器返回 400 且保持未锁。`DroneCommandService` 通过延迟注入的 `DroneLockService` 在锁定期拒绝普通出站命令/手动控制/任务发送，解锁后放行。**未修**：锁状态仍只存内存，重启不保留；解锁不代替重新 arm。
 - **语音对讲 fail-closed**：没有真实音频/TTS 下行通道；`VoiceIntercomService` 状态固定 `UNSUPPORTED`、不写广播历史，`broadcast` 不返回 SENT；控制器 start/stop/broadcast 返回 501，GET status 返回 200 + UNSUPPORTED，空/超长文本仍 400。原“看似发送成功”测试改为 fail-closed 契约测试。**未修**：真实音频对讲/喊话能力本身。
 - **验证**：定向 11 个测试类全部通过；cloud-backend 全量 **4404/4404**，Java 全仓 **6681/6681**（834 个测试类），`BUILD SUCCESS`；Vitest 无前端改动仍 718。门禁与文档计数 4404/6681 同步。
-- **仍未闭合**：M9 端口；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；通信质量随机数造值；存储回补、审计租户列、备份恢复演练与真机 T1。
+- **仍未闭合**：Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；通信质量随机数造值；存储回补、审计租户列、备份恢复演练与真机 T1。（M9 端口已于 2026-12-26 经 #471 接线，见 §16。）
 
 
 ## 12. 通信与审批真实性批次（2026-12-23）
@@ -356,7 +356,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **NTRIP 重连关旧连接**：旧实现重连直接 `new NtripClient` 丢弃引用，旧 socket 泄漏；`close()` 只 interrupt 不关 socket（read 阻塞要等 30s 超时才退出）。现在重连/关停都在 finally 关闭 client，`close()` 先关连接再 interrupt。新增 1 例（假 client 断言 close 次数）。
 - **审批写穿失败 fail-closed**：`persistTicket` 由吞 WARN 改为记 ERROR + 计数并返回布尔；`create` 失败撤单返回 null，`approve`/`reject` 失败回滚内存状态并返回新增 `Code.PERSIST_FAILED` → 控制器 503。后台路径（claim/recordAttempt/expire）记 ERROR 并计数，不阻断调度。新增 4 例（submit/approve/reject 失败 + 控制器 503）。
 - **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**仍未修**：真实链路指标采集。
-- **仍未闭合（本批明确不做）**：Mesh 载荷转发（需新增数据消息类型 + 逐目的地发送能力，属协议级改造）、通信质量真实遥测源；以及 §5/§7 其余项（M9 端口、备份恢复演练与真机 T1）。（调度在线过滤/能力分、M11、CV 真值 id、存储回补、审计租户列、master required checks 已于后续批次修掉，见 §11–§14。）
+- **仍未闭合（本批明确不做）**：Mesh 载荷转发（已于 2026-12-26 经 #470 落地：MESH_PAYLOAD 30066 + 逐目的地转发）、通信质量真实遥测源；以及 §5/§7 其余项（备份恢复演练与真机 T1；M9 端口已于 2026-12-26 经 #471 接线，见 §16）。（调度在线过滤/能力分、M11、CV 真值 id、存储回补、审计租户列、master required checks 已于后续批次修掉，见 §11–§14。）
 
 ## 13. 调度真实性 / M11 / CV 外源 / 必过检查批次（2026-12-23）
 
@@ -367,7 +367,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **CV 外源失败真正回退**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出；`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。新增 5 例 + `ExternalVisionSourceTest` 5 例。**2026-12-25 已修**：`CvEvalService.greedy` 增加真值 id 一对一占位，`CaptureService.recordEval` 传真值 id，见 §14。
 - **master 必过检查补齐**：分支保护 required status checks 38 → **40**，补 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`（历史 6 次 CI 运行两 job 6/6 通过）。走 GitHub API，无代码 diff。
 - **验证**：cloud-backend **4425/4425**（+14）、drone-sim **1376/1376**（+1）、Java 全仓 **6704/6704**（+15）；前端未改仍 718。口径文档计数已同步（6689→6704、cloud 4411→4425、drone-sim 1375→1376）。
-- **仍未闭合**：Mesh 载荷转发、通信质量真实遥测源、M9 四端口、备份恢复演练与真机 T1、发布运维项。
+- **仍未闭合**：通信质量真实遥测源、备份恢复演练与真机 T1。（Mesh 载荷转发已于 #470 落地；发布运维项已于 #466/#467 落地；M9 四端口已于 2026-12-26 经 #471 接线，见 §16。）
 
 ## 14. CV 评测真值 id 一对一（2026-12-25）
 
@@ -389,3 +389,18 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **新增 `docs/release-runbook.md`**：§1 pre-flight（`set-release-version.py`/`check-release-version.py`，覆盖各模块 pom 父版本 + `sdk-python/setup.py` + `aerofleet_sdk/__init__.py::__version__`）、§2 本地门禁（与 CI `Repository gates` 对应，注明刚 rebase 未跑 `mvn test` 时 `check-test-count-docs.py` 会因 surefire 过期误报）、§3 CI job 职责、§4 三镜像标签（`latest` 仅 master push + 每次 `sha-<short>`，附本地 `docker buildx build` 复现命令）、§5 生产用 `sha` 固定、§6 SDK 发布（`release.yml`：GPG 签名 + Maven deploy + CycloneDX SBOM + GitHub Release）、§7 发布后核对、§8 回滚。`docs/deployment-guide.md` Helm values 镜像段补固定注释。
 - **实测**：gcs-web `docker buildx build --load` 成功（`sha256:9e3b7dd8…`）；`npm audit` 本机因 registry 为 npmmirror 未实现 `/npm/v1/security` 端点而 404（环境限制，CI 用支持 audit 的源）。
 - **验证**：纯文档/运维口径改动，零生产代码、零测试增删；计数随 master（Java 6733 / cloud-backend 4448 / 前端 727），门禁与 CI 44/44 通过。
+
+## 16. M9 编排引擎四集成端口接线（2026-12-26）
+
+基线 \origin/master\ \a60c3b5\（#470 已合并）。本条收口 §5/§7/§13 遗留的「M9 四端口」：
+
+- **问题**：OrchestrationEngine 的 mesh/cell/sat/terrain 四个集成端口在云端宿主（EmergencyOrchEngineService）里传 null——引擎计划里的 MESH_SELF_HEAL / CELL_FALLBACK / SAT_RELAY / 地形检查只记日志，没有云端数据源。
+- **接线**：新增 4 个 @Component 实现（\cloud-backend/src/main/java/io/aerofleet/cloud/api/service/\）：
+  - \CloudTerrainIntegration\（TerrainMapService 快照）：\getTerrainType\ 按行主序网格查图（经度换算带 cos 修正，图外返回 0）；\isFlightAllowed\ 按 FlightRestrictionSnapshot：NO_FLY 射线法拦截、ALTITUDE_LIMIT 按 limitValue、WIND_SHEAR_WARN 仅告警；\getRfAttenuation\ 取路径中点地形剖面（森林 0.1 dB/m、建筑穿透 20/25 dB、混合 0.05 dB/m）× haversine 距离。
+  - \CloudMeshIntegration\（MeshTopologyService）：部署台账 + 遥测邻居边 + 几何边（单跳 2000 m）合并图 BFS；\deploy/removeNode\ 维护台账，\isReachable/getHopCount\ 走合并图。
+  - \CloudCellTowerIntegration\（DeviceRegistry + CellTowerTopologyService + UdpGateway）：\createCellTower\ 对在线机下发 CELL_TOWER_CONFIG（30036，cellType∈[0,2]、txPower∈[-10,30] 校验，下发异常不入台账不抛出）；\getCoverageArea\ 取 CELL_TOWER_STATUS（30033）快照半径；移除只清台账。
+  - \CloudSatRelayIntegration\（SatLinkMonitorService）：\isSatLinkAvailable\ = 任一 SAT_LINK_STATUS（30039）visible==1 且过境窗口未结束；\ssignRelayRole/enableHapsRelay\ 仅入台账（mesh 组网/卫星中继无云端指令消息，机载自主）。
+- **宿主**：\EmergencyOrchEngineService\ 新增 @Autowired 7 参构造器把四端口注入 OrchestrationEngine；原 3 参构造器委托 null 端口（既有测试沿用）；\engine-enabled=false\（默认）行为零变化。
+- **新增测试**：4 个测试类 13 例（网格查图/限飞/RF 衰减、几何连通/移除/遥测边、在线校验/越界/sink 异常/覆盖面积、卫星可用性/台账）。
+- **验证**：cloud-backend 全量 **4471/4471**（+13）、Java 全仓 **6764/6764**（844 个测试类）\BUILD SUCCESS\；前端未改仍 727。文档计数已同步 6751→6764、4458→4471（22 处）。
+- **仍未闭合**：M9 剩余为真机链路验证（引擎计划真正下发飞控命令需真机/真 EMQX，按用户要求本批不做）；端口数据源目前均为仿真遥测快照。

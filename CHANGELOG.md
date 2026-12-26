@@ -1,5 +1,18 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(emergency): M9 编排引擎四集成端口接线（mesh/cell/sat/terrain 云端实现）
+
+2026-12-26 收口复核报告「M9 四端口」遗留项：此前 OrchestrationEngine 的 mesh/cell/sat/terrain 四个集成端口在云端宿主里传 null，引擎对应动作只能记日志。
+
+- 新增 4 个云端端口实现（`cloud-backend/src/main/java/io/aerofleet/cloud/api/service/`）：
+  - `CloudTerrainIntegration`：地形类型查图（TerrainMapService 快照，行主序网格 + 经度 cos 修正的米-度换算，图外返回 0）；限飞判定（NO_FLY 射线法 / ALTITUDE_LIMIT 按 limitValue / WIND_SHEAR_WARN 仅告警不拦截）；RF 衰减按路径中点地形剖面（森林 0.1 dB/m、建筑穿透 20/25 dB、混合 0.05 dB/m）× haversine 距离。
+  - `CloudMeshIntegration`：部署台账 + 遥测邻居边（MeshTopologyService）+ 几何边（单跳 2000 m）合并图 BFS 连通/跳数；多构造器时以 @Autowired 标注 Spring 入口。
+  - `CloudCellTowerIntegration`：CELL_TOWER_CONFIG（30036）经 UdpGateway 真下发（在线校验 + cellType∈[0,2]/txPower∈[-10,30] 越界拒绝 + 下发异常不入台账不抛出）；覆盖面积取 CELL_TOWER_STATUS（30033）快照半径；移除仅清台账。
+  - `CloudSatRelayIntegration`：卫星可用性（SAT_LINK_STATUS 30039 visible==1 且过境窗口未结束）；中继角色/HAPS 使能仅入台账（无云端指令消息，机载自主）。
+- `EmergencyOrchEngineService` 新增 `@Autowired` 7 参构造器把四端口注入 OrchestrationEngine；原 3 参构造器保留（委托 null 端口）供既有测试；`engine-enabled=false`（默认）行为零变化。
+- 测试：新增 4 个测试类 13 例（网格查图/限飞/RF、几何连通/移除/遥测边、在线校验/越界/异常/覆盖面积、可用性/台账）；`EmergencyOrchEngineServiceTest` 8 例不变。
+- 计数：Java 6751→6764（+13）、cloud-backend 4458→4471；前端 727 不变；端点数不变（引擎无新 REST）。
+
 ## [Unreleased] — feat(mesh): Mesh 业务载荷逐目的地转发（MESH_PAYLOAD 30066 + POST /api/v1/mesh/payload）
 
 2026-12-26 补齐复核报告「仍未闭合」项 Mesh 载荷转发：此前只有 30030–30034 的路由/心跳消息，应用层字节无法经 mesh 下发。
@@ -4687,7 +4700,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-26 共有 380 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-26 共有 381 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5179,7 +5192,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 380 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 381 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
