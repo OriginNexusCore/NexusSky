@@ -46,6 +46,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li><b>执行端口</b>：{@link FleetCommandSink} → {@link CloudFleetCommandSink}：
  *       阶段 2 的部署请求只对<b>空中机</b>逐机进入审批队列（{@code FLEET_REPOSITION}），
  *       批准后由分发器执行；cell/relay/txPower 仅记录台账，不产生飞控命令。</li>
+ *   <li><b>四集成端口</b>（2026-12-26）：mesh/cell/sat/terrain 接到云端实现——
+ *       {@link CloudTerrainIntegration}（地形图/限制区查询）、
+ *       {@link CloudMeshIntegration}（部署台账 + 连通性派生）、
+ *       {@link CloudCellTowerIntegration}（CELL_TOWER_CONFIG 真下发 + 台账）、
+ *       {@link CloudSatRelayIntegration}（卫星链路状态 + 中继意图台账）。</li>
  * </ul>
  * <p>
  * 开关：{@code aerofleet.emergency.orch.engine-enabled}（默认 false）。
@@ -85,6 +90,26 @@ public class EmergencyOrchEngineService {
             DeviceRegistry registry,
             FleetCommandSink fleetCommandSink,
             @Value("${aerofleet.emergency.orch.engine-enabled:false}") boolean enabled) {
+        this(registry, fleetCommandSink, enabled, null, null, null, null);
+    }
+
+    /**
+     * Spring 注入用全参构造器（2026-12-26 PR：四端口接线）。
+     * <p>
+     * 把引擎的 mesh/cell/sat/terrain 四个集成端口接到云端真实实现
+     * （{@link CloudMeshIntegration} / {@link CloudCellTowerIntegration} /
+     * {@link CloudSatRelayIntegration} / {@link CloudTerrainIntegration}）；
+     * 任一端口为 null 时引擎按既有语义跳过对应动作（仅记日志），测试可传 null。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    public EmergencyOrchEngineService(
+            DeviceRegistry registry,
+            FleetCommandSink fleetCommandSink,
+            @Value("${aerofleet.emergency.orch.engine-enabled:false}") boolean enabled,
+            CloudMeshIntegration meshIntegration,
+            CloudCellTowerIntegration cellIntegration,
+            CloudSatRelayIntegration satIntegration,
+            CloudTerrainIntegration terrainIntegration) {
         this.registry = registry;
         this.enabled = enabled;
         if (!enabled) {
@@ -100,14 +125,15 @@ public class EmergencyOrchEngineService {
         OrchestrationConfig config = new OrchestrationConfig(
                 true, MAX_TRACKED_PLANS, 50, 30000L, 30, 15, 3,
                 500.0, 100.0, 3, 2000.0, 0.10);
-        this.engine = new OrchestrationEngine(config, null, null, null, null,
+        this.engine = new OrchestrationEngine(config,
+                meshIntegration, cellIntegration, satIntegration, terrainIntegration,
                 this::snapshotFleet, fleetCommandSink);
         this.executor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "m9-orch-engine");
             t.setDaemon(true);
             return t;
         });
-        log.info("M9 编排引擎已启用（执行端口：仅空中机、逐机审批；载荷仅记录）");
+        log.info("M9 编排引擎已启用（执行端口：仅空中机、逐机审批；四端口：mesh/cell/sat/terrain 已接线）");
     }
 
     /** 引擎是否启用。 */
