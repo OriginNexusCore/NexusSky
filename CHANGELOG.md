@@ -1,5 +1,38 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(release): 发布链三处机械断点（verify-ci 等待窗口 / compose 镜像仓库前缀 / release notes 提取）
+
+2026-12-27 交叉核实外部评审（WorkBuddy 12-27 补齐版报告）时逐条证实：发布工作流 `release.yml` 自
+2026-12-02 建立至今**零运行**（`gh run list --workflow release.yml` 为空、`gh release list` 为空、仓库级
+variables/secrets 均为 0），三处「只有真发布才会暴露」的断点一直躺着。本批把它们修掉并全部钉进门禁。
+
+- **verify-ci 等待窗口短于 CI 墙钟**：原轮询 90 次 × 20s = 30 分钟、job 超时 45 分钟，而 master 的 CI
+  墙钟实测 47–50.5 分钟（Mutation baseline gate 一个 job 占 47 分钟）。给一个「CI 还没跑完」的提交打 tag，
+  必然在第 90 次轮询超时、发布被自己拦掉。现改为 240 次 × 20s ≈ 80 分钟（CI 墙钟 50 分钟 × 1.5），
+  job 超时 90 分钟。tag 指向已绿的 master 提交时首轮即命中，不受影响。
+- **通用生产 compose 拉不到镜像**：`deploy/docker/docker-compose.yml` 三处镜像只写 `nexussky/<模块>`，
+  等于去 Docker Hub 拉一个从未发布过的镜像（CI 只推 `ghcr.io/originnexuscore/nexussky/<模块>`）——
+  按 Runbook §5 设 `NEXUSSKY_IMAGE_TAG=sha-xxx` 做「生产固定」必然失败。现改为
+  `${NEXUSSKY_IMAGE_REGISTRY:-ghcr.io/originnexuscore/}nexussky/<模块>:${NEXUSSKY_IMAGE_TAG:-latest}`，
+  与 helm（`imageRegistry`）、tencent-trial 编排同一口径；Runbook §4/§5/§6 同步（含「拉取需先
+  `docker login ghcr.io`」「helm values 的 `image` 写法本来就对、不要照搬」）。
+- **release notes 提取从未命中**：原内嵌 awk 用 tag 原文（`v1.2.3`）去匹配 `^## .*vX.Y.Z`，而 CHANGELOG
+  小节标题是 `## [1.2.3] — …`（方括号里不带 v），且点号未转义；回退分支还同时传了互斥的
+  `--generate-notes` 与 `--notes-file /dev/null`。现提取逻辑脚本化为新 `scripts/extract-release-notes.py`
+  （版本号按字面匹配、识别代码围栏、找不到退出码 3），workflow 两条路径各做一件事；提取脚本带自测
+  （6 例）并进 CI 的 repo-gates 自测块。本机用假 `gh` 实跑发布块三条路径：有小节 → 原样
+  `--notes-file`；无小节 → 回退 `--generate-notes`；其它错误 → 中止发布。
+- **门禁**：`scripts/check-release-config.py` 新增 3 项（共 7 项）——等待窗口 ≥ CI 墙钟 × 1.5 且 job 超时
+  比窗口长；镜像仓库前缀 CI/compose/helm/tencent-trial/Runbook 五处一致；workflow 必须调用 notes
+  提取脚本且不得残留旧 awk。自测由 7 例扩到 24 例，每个坏情形断言**它自己那条**报错；对该门禁自测
+  做了 15 个变异探针（去窗口下限、去 job 超时规则、降安全系数、放宽/收紧行首锚、不拆 `${VAR:-默认值}`、
+  去模块存在性检查、窗口单位改 100、job 块边界吃进下一个 job 等）全部被杀——期间抓出并修掉两处
+  真实漏判方向（带行内注释的镜像行被静默跳过；`verify-ci` 缺 `sleep` 时借用下一个 job 的值）。
+- **仍未闭合（需主理人决策/凭据，非代码可解）**：仓库 secrets/variables 为 0，首次真发版前须配齐
+  `GPG_PRIVATE_KEY` / `GPG_KEY_ID` / `GPG_PASSPHRASE` / `MAVEN_REPOSITORY_*` 并打演练 tag 走完全程；
+  CHANGELOG 目前没有 `## [X.Y.Z]` 版本小节，首次发版的 notes 会落到自动汇总。
+- 计数：scripts 130→131（README）；CHANGELOG 小节数 383→384。测试数不变（本批无 Java/前端测试变更）。
+
 ## [Unreleased] — fix(security): 租户面收口（H1–H4：TenantFilter fail-closed + sysid body/query 统一守卫 + 资源 ID 归属 + 报警跨租户 upsert 409）
 
 2026-12-27 立项与裁决（`docs/decisions-2026-12-27-tenant-surface-hardening.md`）的 H1–H4 落地。
@@ -4756,7 +4789,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-27 共有 383 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-27 共有 384 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5248,7 +5281,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 383 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 384 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

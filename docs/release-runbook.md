@@ -81,9 +81,22 @@ $py = 'E:\dev-tools\python-3.14.3\python.exe'
 
 | 镜像 | Dockerfile | 服务（compose） |
 |---|---|---|
-| `nexussky/cloud-backend` | `deploy/docker/Dockerfile.cloud` | cloud-backend |
-| `nexussky/drone-sim` | `deploy/docker/Dockerfile.sim` | drone-sim |
-| `nexussky/gcs-web` | `deploy/docker/Dockerfile.web` | gcs-web |
+| `ghcr.io/originnexuscore/nexussky/cloud-backend` | `deploy/docker/Dockerfile.cloud` | cloud-backend |
+| `ghcr.io/originnexuscore/nexussky/drone-sim` | `deploy/docker/Dockerfile.sim` | drone-sim |
+| `ghcr.io/originnexuscore/nexussky/gcs-web` | `deploy/docker/Dockerfile.web` | gcs-web |
+
+**镜像仓库只有一个**：CI 只往 GHCR 推（`ci.yml` 里 `docker/metadata-action` 的 `images`），
+**从未推过 Docker Hub**。任何不带仓库前缀的 `nexussky/<模块>` 引用都会去 Docker Hub 拉一个
+不存在的镜像。三处默认值必须一致，由 `scripts/check-release-config.py` 钉住：
+
+| 位置 | 变量 | 默认值 |
+|---|---|---|
+| `deploy/docker/docker-compose.yml` | `NEXUSSKY_IMAGE_REGISTRY` | `ghcr.io/originnexuscore/` |
+| `deploy/helm/nexussky/values.yaml` | `imageRegistry` | `ghcr.io/originnexuscore/` |
+| `deploy/tencent-trial/docker-compose.trial.yml` | （字面量） | `ghcr.io/originnexuscore/nexussky/<模块>` |
+
+> 2026-12-27 修：通用生产编排原先三处都只写 `nexussky/<模块>`，按本节下文的「生产固定」设
+> `NEXUSSKY_IMAGE_TAG=sha-xxx` 会直接拉取失败（helm 与 tencent-trial 当时是对的）。
 
 **标签策略**（`ci.yml:2372-2374` 的 `docker/metadata-action@v5`）：
 
@@ -107,15 +120,21 @@ docker buildx build -f deploy/docker/Dockerfile.web \
 
 ## 5. 镜像固定（生产不要用 latest）
 
-`deploy/docker/docker-compose.yml` 已用环境变量形式：
+`deploy/docker/docker-compose.yml` 已用环境变量形式（仓库前缀与标签各一个变量）：
 
 ```yaml
-image: nexussky/cloud-backend:${NEXUSSKY_IMAGE_TAG:-latest}
+image: ${NEXUSSKY_IMAGE_REGISTRY:-ghcr.io/originnexuscore/}nexussky/cloud-backend:${NEXUSSKY_IMAGE_TAG:-latest}
 ```
 
 **生产固定**：部署时设 `NEXUSSKY_IMAGE_TAG=sha-<short>`（取对应 master commit 的
 `sha-` 标签），让部署可复现、可精确回滚。`latest` 只用于本地 `docker compose up`
-的便利默认。`docs/deployment-guide.md` 的示意片段已同步为 env 形式。
+的便利默认。
+
+- **直接拉 CI 镜像**（生产路径）：先 `docker login ghcr.io`（私有包需要带 `read:packages`
+  的令牌），再 `docker compose -f deploy/docker/docker-compose.yml up -d`（**不带** `--build`）。
+- **本地构建**：`up --build` 会把构建产物打成同一个镜像名，离线也能起；此时不碰仓库。
+- `docs/deployment-guide.md` 的示意片段是 helm values（`cloudBackend.image: nexussky/cloud-backend:latest`），
+  前缀由 `imageRegistry` 拼接，写法本来就对，不要照搬 compose 的变量形式。
 
 ---
 
@@ -123,10 +142,21 @@ image: nexussky/cloud-backend:${NEXUSSKY_IMAGE_TAG:-latest}
 
 打 `v*` tag 触发，按顺序：
 
+0. **等待 CI**（`verify-ci`）：轮询同一提交的 CI，直到至少一条 success；CI 失败或等待超时即中止发布。
+   等待窗口 = 240 次 × 20 秒 ≈ 80 分钟（master 的 CI 墙钟实测 47–50.5 分钟，窗口取其 1.5 倍），
+   job 超时 90 分钟。**给一个 master push CI 已经绿了的提交打 tag，首轮轮询即命中**——推荐这样做。
+   > 2026-12-27 修：原窗口只有 30 分钟、短于 CI 墙钟，给「CI 还没跑完」的提交打 tag 必然超时。
 1. **版本对齐校验**：`set-release-version.py <TAG_VERSION>` + `check-release-version.py --tag <TAG>` + `--check`。
 2. **构建 + GPG 签名 + Maven deploy**：`mvn -pl sdk-java -P release deploy`，签名密钥来自仓库 secret（`GPG_KEY_ID` / `GPG_PASSPHRASE`）。
 3. **SBOM（CycloneDX）**：`trivy-action@v0.36.0` 扫 `sdk-java/target`（jar + sources + javadoc）。
-4. **GitHub Release**：notes 取 `CHANGELOG.md` 对应版本小节（`awk` 提取），缺则 `--generate-notes`；上传 jar/asc/sdk-python/sbom。
+4. **GitHub Release**：notes 取 `CHANGELOG.md` 里 `## [X.Y.Z]` 小节（`scripts/extract-release-notes.py`，
+   版本号按字面匹配、带自测），没有该小节则回退 `--generate-notes`；上传 jar/asc/sdk-python/sbom。
+   > CHANGELOG 目前只有 `[Unreleased]` 小节、没有版本小节，所以首次发版前需要先把要发布的内容
+   > 整理成一个 `## [X.Y.Z]` 小节（或接受自动汇总的 notes）。
+
+> ⚠ **这条发布链从未端到端跑通**（2026-12-27 核实：`gh run list --workflow release.yml` 为空、
+> `gh release list` 为空、仓库级 variables/secrets 均为 0）。首次真发版前必须：配齐上述 secrets/variables，
+> 并打一个演练 tag 走完全程。
 
 > SDK 发布细节（旧流程为何废弃、`publish-maven.sh` 与 `-P release` 的关系）见
 > [`docs/RELEASE.md`](RELEASE.md)；本文只做流程索引。

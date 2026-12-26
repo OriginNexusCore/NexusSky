@@ -36,10 +36,16 @@ jobs:
   # 2026-12-20 复核：此前 tag 推送同时拉起 CI 与发布，release 又以 -DskipTests 直接构建，
   # 47 分钟的 CI 尚未结束（甚至可能失败）时 SDK 已经发布——发布门禁实际不存在。
   # 必须先等同一 commit 的 CI workflow 至少有一条成功结论；期间保持等待，失败/超时即中止。
+  # 等待窗口（2026-12-27 修「等不到」）：原窗口 90 次 × 20s = 30 分钟、job 超时 45 分钟，而 master 的
+  # CI 墙钟实测 47–50.5 分钟（Mutation baseline gate 一个 job 就占 47 分钟）——给一个「CI 还没跑完」
+  # 的提交打 tag，这里必然在第 90 次轮询超时、发布被自己拦掉。现为 240 次 × 20s ≈ 80 分钟
+  # （CI 墙钟 50 分钟 × 1.5），job 超时 90 分钟（窗口之上再留 10 分钟余量）。
+  # 该口径由 scripts/check-release-config.py 钉住（窗口 < CI 墙钟 × 1.5 即红）。
+  # tag 指向一个 master push CI 已成功的提交时，首轮轮询即命中，不受窗口长度影响。
   verify-ci:
     name: Verify CI on tag commit
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       actions: read
     steps:
@@ -51,7 +57,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 90); do
+          for attempt in $(seq 1 240); do
             response=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&per_page=50")
             read -r success pending done <<< "$(printf '%s' "$response" | jq -r '
               ([.workflow_runs[] | select(.conclusion == "success")] | length) as $ok
@@ -67,7 +73,7 @@ jobs:
               printf '%s' "$response" | jq -r '.workflow_runs[0] | "run=\(.html_url) status=\(.status) conclusion=\(.conclusion)"' >&2
               exit 1
             fi
-            echo "Waiting for CI on ${SHA} (attempt ${attempt}/90; pending=${pending}, completed=${done})"
+            echo "Waiting for CI on ${SHA} (attempt ${attempt}/240; pending=${pending}, completed=${done})"
             sleep 20
           done
           echo "Timed out waiting for a successful CI run on ${SHA}; refusing to publish." >&2
@@ -219,21 +225,25 @@ jobs:
           cp sdk-java/target/*.asc /tmp/release-assets/ || true
           cp sdk-python/dist/* /tmp/release-assets/ 2>/dev/null || true
           cp sbom.cdx.json /tmp/release-assets/ || true
-          # 生成 release notes：以 CHANGELOG 里对应版本的小节为准（若有），否则用 GitHub 自动汇总
+          # 生成 release notes：以 CHANGELOG 里对应版本的小节（## [X.Y.Z]）为准；没有该小节
+          # （退出码 3）就回退 GitHub 自动汇总。提取逻辑在 scripts/extract-release-notes.py
+          # （带自测，由 check-release-config 钉住「必须调用它」）。
+          # 为什么不再内嵌 awk（2026-12-27 修）：原写法用 tag 原文去匹配「^## .*vX.Y.Z」，而本仓
+          # CHANGELOG 的小节标题是「## [Unreleased] — …」「## [1.2.3] — …」——方括号里不带 v，
+          # 那段 awk 从未命中过；旧回退分支还同时传 --generate-notes 与 --notes-file /dev/null
+          # （两者互斥），靠「||」兜到第二条命令才走得通。现在两条路径各自只做一件事。
           NOTES=$(mktemp)
-          if [ -f CHANGELOG.md ]; then
-            awk -v tag="${TAG}" '
-              $0 ~ "^## .*"tag"" {found=1; print; next}
-              found && /^## / {exit}
-              found {print}
-            ' CHANGELOG.md > "$NOTES" || true
-          fi
-          if [ ! -s "$NOTES" ]; then
+          rc=0
+          python3 scripts/extract-release-notes.py --tag "${TAG}" --output "$NOTES" || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            gh release create "${TAG}" --title "${TAG}" --notes-file "$NOTES"
+          elif [ "$rc" -eq 3 ]; then
             rm -f "$NOTES"
-            gh release create "${TAG}" --title "${TAG}" --generate-notes --notes-file /dev/null || \
+            echo "CHANGELOG.md 里没有 ${TAG} 对应的小节，release notes 回退 GitHub 自动汇总。"
             gh release create "${TAG}" --title "${TAG}" --generate-notes
           else
-            gh release create "${TAG}" --title "${TAG}" --notes-file "$NOTES"
+            echo "extract-release-notes.py 退出码 ${rc}（不是「无小节」），发布中止。" >&2
+            exit "$rc"
           fi
           gh release upload "${TAG}" /tmp/release-assets/* --clobber
           echo "已创建 Release ${TAG}"
