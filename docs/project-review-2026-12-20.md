@@ -227,7 +227,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数。**2026-12-23 已修剩余**：`assignTask`/`assignTasks`（GA 与贪心）统一跳过 `online=false`，无在线机返回失败“无在线无人机”；`scoreDrone` 能力分改用 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载，离线为 0）。
 - **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**已修（2026-12-23）**：切线被 clamp 时按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样，起止切点都落在两段直线上；新增 5m 短边 + R=10m 用例。
 - **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**2026-12-23 部分已修**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出，`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时真正回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。**2026-12-25 已修**：`CvEvalService.KindDist` 增可选 `truthId`，`greedy` 按真值 id 占位（同一真值只计 1 TP，其余重复命中记 FP）；`CaptureService.recordEval` 对带 id 的检出直接用 id、无 id 的（pixels/external）按位置取帧内最近真值 id。详见 §14。
-- **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**2026-12-22 部分已修**：DroneLock 现在按动作真实下发 DISARM/NAV_LAND/RTL，只有飞控 ACCEPTED ACK 后才记锁，离线或失败返回 400 且不记锁；`DroneCommandService` 在锁定期拒绝出站命令，解锁后放行。语音对讲没有真实音频/TTS 下行通道，改为明确 fail-closed：状态 UNSUPPORTED、POST 返回 501、不写历史、不返回 SENT。**2026-12-23 部分已修**：`LinkQuality` 增加 `simulated` 来源标记，`LinkQualityMonitor` 产出一律 `simulated=true`，`/comm-adapt/quality*` 返回 `simulated`/`dataSource` 字段——随机占位值不再冒充实测。**仍未修**：真实链路指标采集（需 link-sim 接入真实遥测后替换采集实现）。
+- **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**2026-12-22 部分已修**：DroneLock 现在按动作真实下发 DISARM/NAV_LAND/RTL，只有飞控 ACCEPTED ACK 后才记锁，离线或失败返回 400 且不记锁；`DroneCommandService` 在锁定期拒绝出站命令，解锁后放行。语音对讲没有真实音频/TTS 下行通道，改为明确 fail-closed：状态 UNSUPPORTED、POST 返回 501、不写历史、不返回 SENT。**2026-12-23 部分已修**：`LinkQuality` 增加 `simulated` 来源标记，`LinkQualityMonitor` 产出一律 `simulated=true`，`/comm-adapt/quality*` 返回 `simulated`/`dataSource` 字段——随机占位值不再冒充实测。**2026-12-27 部分已修**：真实链路指标采集已接设备遥测（mesh 邻居表实测 RSSI、卫星状态实测延迟/带宽，逐字段记 `measuredFields`，30s 新鲜窗口过期回退占位；评分只对实测指标归一化），蜂窝链路仍无逐机遥测帧、继续占位，见 §17。
 
 ---
 
@@ -355,8 +355,8 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **PendingAcks 影子等待者**：`expectMissionRequest` 把同一 `Pending` 挂在 MISSION_REQUEST / MISSION_REQUEST_INT 两个 key 下；旧 `offer` 只从命中的 key 移除，另一个 key 永久残留已完成等待者（泄漏 + 每次响应白遍历）。现在满足后 `removeEverywhere`，`discard` 清理空 key。新增 2 例。
 - **NTRIP 重连关旧连接**：旧实现重连直接 `new NtripClient` 丢弃引用，旧 socket 泄漏；`close()` 只 interrupt 不关 socket（read 阻塞要等 30s 超时才退出）。现在重连/关停都在 finally 关闭 client，`close()` 先关连接再 interrupt。新增 1 例（假 client 断言 close 次数）。
 - **审批写穿失败 fail-closed**：`persistTicket` 由吞 WARN 改为记 ERROR + 计数并返回布尔；`create` 失败撤单返回 null，`approve`/`reject` 失败回滚内存状态并返回新增 `Code.PERSIST_FAILED` → 控制器 503。后台路径（claim/recordAttempt/expire）记 ERROR 并计数，不阻断调度。新增 4 例（submit/approve/reject 失败 + 控制器 503）。
-- **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**仍未修**：真实链路指标采集。
-- **仍未闭合（本批明确不做）**：Mesh 载荷转发（已于 2026-12-26 经 #470 落地：MESH_PAYLOAD 30066 + 逐目的地转发）、通信质量真实遥测源；以及 §5/§7 其余项（备份恢复演练与真机 T1；M9 端口已于 2026-12-26 经 #471 接线，见 §16）。（调度在线过滤/能力分、M11、CV 真值 id、存储回补、审计租户列、master required checks 已于后续批次修掉，见 §11–§14。）
+- **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**2026-12-27 已修（部分）**：真实链路指标采集接设备遥测，见 §17（蜂窝仍占位）。
+- **仍未闭合（本批明确不做）**：Mesh 载荷转发（已于 2026-12-26 经 #470 落地：MESH_PAYLOAD 30066 + 逐目的地转发）；以及 §5/§7 其余项（备份恢复演练与真机 T1；M9 端口已于 2026-12-26 经 #471 接线，见 §16）。（调度在线过滤/能力分、M11、CV 真值 id、存储回补、审计租户列、master required checks 已于后续批次修掉，见 §11–§14。）
 
 ## 13. 调度真实性 / M11 / CV 外源 / 必过检查批次（2026-12-23）
 
@@ -367,7 +367,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **CV 外源失败真正回退**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出；`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。新增 5 例 + `ExternalVisionSourceTest` 5 例。**2026-12-25 已修**：`CvEvalService.greedy` 增加真值 id 一对一占位，`CaptureService.recordEval` 传真值 id，见 §14。
 - **master 必过检查补齐**：分支保护 required status checks 38 → **40**，补 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`（历史 6 次 CI 运行两 job 6/6 通过）。走 GitHub API，无代码 diff。
 - **验证**：cloud-backend **4425/4425**（+14）、drone-sim **1376/1376**（+1）、Java 全仓 **6704/6704**（+15）；前端未改仍 718。口径文档计数已同步（6689→6704、cloud 4411→4425、drone-sim 1375→1376）。
-- **仍未闭合**：通信质量真实遥测源、备份恢复演练与真机 T1。（Mesh 载荷转发已于 #470 落地；发布运维项已于 #466/#467 落地；M9 四端口已于 2026-12-26 经 #471 接线，见 §16。）
+- **仍未闭合**：备份恢复演练与真机 T1。（Mesh 载荷转发已于 #470 落地；发布运维项已于 #466/#467 落地；M9 四端口已于 2026-12-26 经 #471 接线，见 §16；链路质量真实遥测已于 2026-12-27 接入 mesh/卫星，见 §17。）
 
 ## 14. CV 评测真值 id 一对一（2026-12-25）
 
@@ -404,3 +404,17 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **新增测试**：4 个测试类 13 例（网格查图/限飞/RF 衰减、几何连通/移除/遥测边、在线校验/越界/sink 异常/覆盖面积、卫星可用性/台账）。
 - **验证**：cloud-backend 全量 **4471/4471**（+13）、Java 全仓 **6764/6764**（844 个测试类）\BUILD SUCCESS\；前端未改仍 727。文档计数已同步 6751→6764、4458→4471（22 处）。
 - **仍未闭合**：M9 剩余为真机链路验证（引擎计划真正下发飞控命令需真机/真 EMQX，按用户要求本批不做）；端口数据源目前均为仿真遥测快照。
+
+## 17. 通信质量真实遥测接入（2026-12-27）
+
+基线 origin/master 53576934（#471 已合并）。本条收口 §3/§12 遗留的「通信质量真实遥测源」：
+
+- **问题**：LinkQualityMonitor 三条链路全部随机数造值（collectQuality 纯占位），dataSource=MEASURED 路径永远不会触发。
+- **接线**（cloud-backend/src/main/java/io/aerofleet/cloud/commadapt/）：
+  - LinkQualityMonitor 监听设备遥测帧：MESH 邻居表（30034，取最强邻居 rssiDbm）与 SATELLITE 状态（30039，visible=1 时取 delayMs/bandwidthMbps×1000）；帧内时间戳，30s 新鲜窗口（MEASURED_STALENESS_MS）过期回退占位；removeDrone 同步清实测样本。
+  - LinkQuality 新增 measuredFields（逐字段记录哪些指标来自真实遥测；未列出的仍是占位值）；simulated 语义改为「无任何实测字段」。
+  - calculateLinkScore 对带实测字段的条目只对实测指标计分并按权重归一化（占位随机数不扭曲实测结论）；AdaptiveRouter/FailoverManager 复用同一静态方法自动受益。
+  - CommSituationController：dataSource=MEASURED 条件改为「任一链路含实测字段」；details 每条新增 measuredFields。
+  - 蜂窝（CELLULAR）当前无逐机链路质量遥测帧（CellTowerStatusMsg 是基站侧容量数据），继续占位——诚实标注，不编造。
+- **新增测试**：LinkQualityMonitorMeasuredTest 7 例（RSSI 覆盖/延迟带宽换算/不可见不采样/过期回退/移除清理/两种归一化计分）。
+- **仍未闭合**：蜂窝链路实测指标（需机载蜂窝模组遥测帧）；真机链路验证（按用户要求不做）。

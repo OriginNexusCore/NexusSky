@@ -286,11 +286,12 @@ public class CommSituationController {
             }
         }
         m.put("details", linkDetails);
-        // 数据来源：全部链路都标记为模拟值时，显式告诉调用方这不是实测遥测
-        boolean allSimulated = details != null && !details.isEmpty()
-                && details.values().stream().allMatch(LinkQuality::isSimulated);
-        m.put("simulated", allSimulated);
-        m.put("dataSource", allSimulated ? "SIMULATED" : "MEASURED");
+        // 数据来源：只要任一链路含实测字段（来自设备遥测）就报 MEASURED；
+        // 每条链路具体哪些指标是实测看 details 里的 measuredFields。
+        boolean anyMeasured = details != null && details.values().stream()
+                .anyMatch(lq -> !lq.getMeasuredFields().isEmpty());
+        m.put("simulated", !anyMeasured);
+        m.put("dataSource", anyMeasured ? "MEASURED" : "SIMULATED");
         return m;
     }
 
@@ -306,6 +307,7 @@ public class CommSituationController {
         m.put("sysid", lq.getSysid());
         m.put("score", LinkQualityMonitor.calculateLinkScore(lq));
         m.put("simulated", lq.isSimulated());
+        m.put("measuredFields", lq.getMeasuredFields());
         return m;
     }
 
