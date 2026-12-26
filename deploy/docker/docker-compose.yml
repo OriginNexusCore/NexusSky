@@ -1,5 +1,7 @@
 # NexusSky 生产容器化编排（多阶段构建镜像）
 # 用法：docker compose -f deploy/docker/docker-compose.yml up --build
+#       （不本地构建、直接拉 CI 产出的镜像：先 docker login ghcr.io，再去掉 --build；
+#        镜像仓库与标签见下方 cloud-backend 服务的注释）
 #
 # 与项目根 docker-compose.yml 的区别：
 #   - 根 compose 用 host 网络 + 挂载 jar（开发快迭代）
@@ -81,7 +83,15 @@ services:
     # `latest`（master push 时）与 `sha-<short>`，**从未推过语义化版本标签**。
     # 此处原先写死 `:1.0.0`，指向一个从未发布过的镜像 ⇒ 这套编排直接拉取失败。
     # 版本号不是镜像标签：代码版本由 scripts/set-release-version.py 统一管理。
-    image: nexussky/cloud-backend:${NEXUSSKY_IMAGE_TAG:-latest}
+    #
+    # 仓库前缀同样走环境变量（2026-12-27 修）：CI 实际推送的仓库是
+    # ghcr.io/originnexuscore/nexussky/<模块>（ci.yml docker/metadata-action 的 images），
+    # 与 helm 的 imageRegistry、tencent-trial 编排同一口径。原先三处都只写 `nexussky/<模块>`，
+    # 等于去 Docker Hub 拉一个从未发布过的镜像——按 Runbook §5 设 NEXUSSKY_IMAGE_TAG=sha-xxx
+    # 做「生产固定」时必然拉取失败。三处一致由 scripts/check-release-config.py 钉住。
+    #   · 拉取：`docker login ghcr.io`（私有包需要带 read:packages 的令牌），或不带 --build 直接 up。
+    #   · 本地构建：`up --build` 会把构建产物打成同一个名字，离线也能起。
+    image: ${NEXUSSKY_IMAGE_REGISTRY:-ghcr.io/originnexuscore/}nexussky/cloud-backend:${NEXUSSKY_IMAGE_TAG:-latest}
     ports:
       - "28080:8080"
     environment:
@@ -218,7 +228,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sim
-    image: nexussky/drone-sim:${NEXUSSKY_IMAGE_TAG:-latest}
+    image: ${NEXUSSKY_IMAGE_REGISTRY:-ghcr.io/originnexuscore/}nexussky/drone-sim:${NEXUSSKY_IMAGE_TAG:-latest}
     # 整串覆盖 entrypoint（镜像 ENTRYPOINT 是 sh -c，command 传参会成位置参数被吞）；
     # --http-port 开 truth HTTP，--truth-bind=0.0.0.0 让后端跨容器访问 truth。
     entrypoint: ["sh", "-c", "exec java $$JAVA_OPTS -jar app.jar --sysid=1 --port=14540 --http-port=18080 --truth-bind=0.0.0.0"]
@@ -245,7 +255,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.web
-    image: nexussky/gcs-web:${NEXUSSKY_IMAGE_TAG:-latest}
+    image: ${NEXUSSKY_IMAGE_REGISTRY:-ghcr.io/originnexuscore/}nexussky/gcs-web:${NEXUSSKY_IMAGE_TAG:-latest}
     ports:
       # nginx 容器内监听 8080（非 root 不能绑 80）；宿主机仍暴露 23000
       - "23000:8080"
