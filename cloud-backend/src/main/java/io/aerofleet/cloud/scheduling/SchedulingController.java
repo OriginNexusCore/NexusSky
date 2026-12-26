@@ -2,6 +2,7 @@ package io.aerofleet.cloud.scheduling;
 
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,13 +23,16 @@ public class SchedulingController {
     private final TaskAssignmentService assignmentService;
     private final ConflictAvoidanceService conflictService;
     private final ConflictScanService conflictScanService;
+    private final TenantVisibilityGuard visibilityGuard;
 
     public SchedulingController(TaskAssignmentService assignmentService,
                                 ConflictAvoidanceService conflictService,
-                                ConflictScanService conflictScanService) {
+                                ConflictScanService conflictScanService,
+                                TenantVisibilityGuard visibilityGuard) {
         this.assignmentService = assignmentService;
         this.conflictService = conflictService;
         this.conflictScanService = conflictScanService;
+        this.visibilityGuard = visibilityGuard;
     }
 
     @PostMapping("/tasks")
@@ -181,12 +185,19 @@ public class SchedulingController {
         return ResponseEntity.ok(ok);
     }
 
-    /** 当前 4D 空域预约快照（只读视图，含每区块的时空参数）。 */
+    /**
+     * 当前 4D 空域预约快照（只读视图，含每区块的时空参数）。
+     * <p>
+     * 2026-12-27 立项 H2：租户域下只返回本租户可见设备的预约（与设备寻址同口径），全局管理员全量不变。
+     */
     @GetMapping("/reservations")
     public Map<String, Object> reservations() {
         List<Map<String, Object>> items = new java.util.ArrayList<>();
         for (Map.Entry<Integer, List<ConflictAvoidanceService.Reservation4D>> e
                 : conflictService.reservationSnapshot().entrySet()) {
+            if (!visibilityGuard.isVisible(e.getKey())) {
+                continue;
+            }
             for (ConflictAvoidanceService.Reservation4D r : e.getValue()) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("sysid", e.getKey());

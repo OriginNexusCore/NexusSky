@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.mission.emergency;
 
+import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -56,6 +57,10 @@ public class EmergencyCommandWorkflow {
             // 复制已分配无人机
             finalCmd.assignDrones(cmd.getAssignedDrones());
         }
+        // 2026-12-27 立项 H3：记录租户归属（全局域/NO_ACCESS → null；调用方已显式设置时不覆盖）
+        if (finalCmd.getTenantId() == null) {
+            finalCmd.setTenantId(TenantContext.getWritableTenantId());
+        }
         commands.put(finalCmd.getId(), finalCmd);
         log.info("emergency command created: id={} type={} severity={} location={}",
                 finalCmd.getId(), finalCmd.getIncidentType(), finalCmd.getSeverity(),
@@ -73,7 +78,7 @@ public class EmergencyCommandWorkflow {
      */
     public EmergencyCommand assess(String cmdId, String assessmentResult, String operator) {
         EmergencyCommand cmd = commands.get(cmdId);
-        if (cmd == null) {
+        if (cmd == null || !visible(cmd)) {
             return null;
         }
         synchronized (cmd) {
@@ -99,7 +104,7 @@ public class EmergencyCommandWorkflow {
     public EmergencyCommand deploy(String cmdId, EmergencyCommand.DeploymentPlan plan,
                                    String operator) {
         EmergencyCommand cmd = commands.get(cmdId);
-        if (cmd == null) {
+        if (cmd == null || !visible(cmd)) {
             return null;
         }
         synchronized (cmd) {
@@ -123,7 +128,7 @@ public class EmergencyCommandWorkflow {
      */
     public EmergencyCommand startExecution(String cmdId, String operator) {
         EmergencyCommand cmd = commands.get(cmdId);
-        if (cmd == null) {
+        if (cmd == null || !visible(cmd)) {
             return null;
         }
         synchronized (cmd) {
@@ -148,7 +153,7 @@ public class EmergencyCommandWorkflow {
      */
     public EmergencyCommand evaluate(String cmdId, String evaluationResult, String operator) {
         EmergencyCommand cmd = commands.get(cmdId);
-        if (cmd == null) {
+        if (cmd == null || !visible(cmd)) {
             return null;
         }
         synchronized (cmd) {
@@ -173,7 +178,7 @@ public class EmergencyCommandWorkflow {
      */
     public EmergencyCommand close(String cmdId, String summary, String operator) {
         EmergencyCommand cmd = commands.get(cmdId);
-        if (cmd == null) {
+        if (cmd == null || !visible(cmd)) {
             return null;
         }
         synchronized (cmd) {
@@ -190,28 +195,44 @@ public class EmergencyCommandWorkflow {
     }
 
     /**
-     * 获取命令。
+     * 获取命令（2026-12-27 立项 H3：租户域下不可见的命令按「不存在」返回 null）。
      *
      * @param cmdId 命令 ID
-     * @return 命令对象，不存在返回 null
+     * @return 命令对象，不存在或对本租户不可见返回 null
      */
     public EmergencyCommand getCommand(String cmdId) {
-        return commands.get(cmdId);
+        EmergencyCommand cmd = commands.get(cmdId);
+        return (cmd != null && visible(cmd)) ? cmd : null;
     }
 
     /**
-     * 按阶段筛选命令列表。
+     * 按阶段筛选命令列表（租户域下只返回本租户创建的；全局域全量）。
      *
      * @param phaseFilter 阶段过滤，null 表示全部
      * @return 命令列表（防御性拷贝）
      */
     public List<EmergencyCommand> listCommands(EmergencyCommandPhase phaseFilter) {
         if (phaseFilter == null) {
-            return new ArrayList<>(commands.values());
+            return commands.values().stream()
+                    .filter(this::visible)
+                    .collect(Collectors.toList());
         }
         return commands.values().stream()
+                .filter(this::visible)
                 .filter(cmd -> cmd.getCurrentPhase() == phaseFilter)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 命令对当前调用者是否可见：全局域（无租户）全见；租户域仅本租户创建的命令
+     * （tenantId 为 null 的命令只对全局可见，与「未归属设备仅全局可见」同口径）。
+     */
+    private boolean visible(EmergencyCommand cmd) {
+        Integer caller = TenantContext.getEffectiveTenantId();
+        if (caller == null) {
+            return true;
+        }
+        return cmd.getTenantId() != null && cmd.getTenantId().equals(caller);
     }
 
     /**
@@ -228,7 +249,7 @@ public class EmergencyCommandWorkflow {
     public EmergencyCommand transitionPhase(String cmdId, EmergencyCommandPhase target,
                                             String operator, String notes) {
         EmergencyCommand cmd = commands.get(cmdId);
-        if (cmd == null) {
+        if (cmd == null || !visible(cmd)) {
             return null;
         }
         synchronized (cmd) {

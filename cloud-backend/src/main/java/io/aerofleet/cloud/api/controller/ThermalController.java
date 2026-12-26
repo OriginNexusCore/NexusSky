@@ -5,9 +5,11 @@ import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.cloud.vision.ThermalTaskService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,10 +42,19 @@ public class ThermalController {
 
     private final ThermalTaskService service;
     private final DeviceRegistry registry;
+    private final TenantVisibilityGuard visibilityGuard;
 
+    /** 兼容旧单测构造（无守卫时按 registry 现建一个，语义与 Spring 注入的一致）。 */
     public ThermalController(ThermalTaskService service, DeviceRegistry registry) {
+        this(service, registry, new TenantVisibilityGuard(registry));
+    }
+
+    @Autowired
+    public ThermalController(ThermalTaskService service, DeviceRegistry registry,
+                             TenantVisibilityGuard visibilityGuard) {
         this.service = service;
         this.registry = registry;
+        this.visibilityGuard = visibilityGuard;
     }
 
     /** FR-28 创建热成像任务。 */
@@ -83,7 +94,8 @@ public class ThermalController {
     @GetMapping("/tasks/{taskId}")
     public ResponseEntity<Map<String, Object>> getTask(@PathVariable("taskId") String taskId) {
         ThermalTaskService.ThermalTask task = service.get(taskId);
-        if (task == null) {
+        // 2026-12-27 立项 H2：任务按目标设备的租户可见性判定；不可见与不存在同一响应（404）
+        if (task == null || !visibilityGuard.isVisible(task.sysid)) {
             return ResponseEntity.status(404).body(
                     Map.of("error", "task " + taskId + " not found"));
         }

@@ -51,6 +51,10 @@ public class DispatchRecordEntity {
     @Column(name = "created_at")
     private Instant createdAt;
 
+    /** 租户归属（V53；2026-12-27 立项 H3）；历史行 NULL=仅全局管理员可见。 */
+    @Column(name = "tenant_id")
+    private Integer tenantId;
+
     protected DispatchRecordEntity() {
         // JPA 用
     }
@@ -68,6 +72,7 @@ public class DispatchRecordEntity {
         e.lon = r.getLon();
         e.status = r.getStatus();
         e.createdAt = Instant.now();
+        e.tenantId = r.getTenantId();
         try {
             List<DroneJson> drones = new ArrayList<>();
             for (DispatchResult.DispatchedDrone d : r.getDispatchedDrones()) {
@@ -95,7 +100,9 @@ public class DispatchRecordEntity {
             log.warn("dispatch drones 反序列化失败（dispatchId={}），按空列表降级：{}",
                     dispatchId, ex.getMessage());
         }
-        return new DispatchRecord(dispatchId, alarmId, triggerTime, lat, lon, status, drones);
+        DispatchRecord record = new DispatchRecord(dispatchId, alarmId, triggerTime, lat, lon, status, drones);
+        record.setTenantId(tenantId);
+        return record;
     }
 
     public String getDispatchId() {

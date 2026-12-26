@@ -2,6 +2,7 @@ package io.aerofleet.cloud.roc;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
+import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -31,17 +32,19 @@ public class RocSeatService {
     static final class Seat {
         final long id;
         final String operatorName;
+        /** 创建时的租户归属（2026-12-27 立项 H3）；null=全局域创建（仅全局管理员可见）。 */
+        final Integer tenantId;
         final List<Integer> fleet = new ArrayList<>();
         volatile long createdAt = System.currentTimeMillis();
 
-        Seat(long id, String operatorName) {
+        Seat(long id, String operatorName, Integer tenantId) {
             this.id = id;
             this.operatorName = operatorName;
+            this.tenantId = tenantId;
         }
     }
 
     private final Map<Long, Seat> seats = new ConcurrentHashMap<>();
-    private final Map<String, Long> byName = new ConcurrentHashMap<>();
     private final AtomicLong idSeq = new AtomicLong(1);
 
     private final DeviceRegistry registry;
@@ -58,17 +61,18 @@ public class RocSeatService {
         if (operatorName == null || operatorName.isBlank()) {
             throw new IllegalArgumentException("operatorName must not be blank");
         }
-        if (byName.containsKey(operatorName)) {
+        // 同名冲突只在「对当前租户可见」的席位里判（不能借着同名报错探测他租户席位存在）
+        if (seats.values().stream().anyMatch(s -> visible(s) && s.operatorName.equals(operatorName))) {
             throw new IllegalStateException("seat already exists: " + operatorName);
         }
-        Seat seat = new Seat(idSeq.getAndIncrement(), operatorName);
+        Seat seat = new Seat(idSeq.getAndIncrement(), operatorName,
+                TenantContext.getWritableTenantId());
         seats.put(seat.id, seat);
-        byName.put(operatorName, seat.id);
         log.info("ROC seat created: id={} operator={}", seat.id, operatorName);
         return Map.of("seatId", seat.id, "operatorName", operatorName);
     }
 
-    /** 机队绑定（全量替换；校验已知设备与上限）。 */
+    /** 机队绑定（全量替换；校验已知设备、租户可见性与上限）。 */
     public synchronized void bindFleet(long seatId, List<Integer> sysids) {
         Seat seat = seat(seatId);
         if (sysids == null) {
@@ -80,7 +84,10 @@ public class RocSeatService {
         }
         List<Integer> unknown = new ArrayList<>();
         for (int sysid : sysids) {
-            if (!registry.isKnownDevice(sysid)) {
+            boolean known = registry.isKnownDevice(sysid);
+            // 2026-12-27 立项 H2/H3：租户域下还必须对本租户可见（registry.get 内部按租户过滤）
+            boolean visible = TenantContext.isGlobalScope() || registry.get(sysid) != null;
+            if (!known || !visible) {
                 unknown.add(sysid);
             }
         }
@@ -124,8 +131,10 @@ public class RocSeatService {
 
     public List<Map<String, Object>> listSeats() {
         List<Map<String, Object>> out = new ArrayList<>();
-        seats.values().stream().sorted((a, b) -> Long.compare(a.id, b.id)).forEach(s ->
-                out.add(Map.of("seatId", s.id, "operatorName", s.operatorName,
+        seats.values().stream()
+                .filter(this::visible)
+                .sorted((a, b) -> Long.compare(a.id, b.id))
+                .forEach(s -> out.add(Map.of("seatId", s.id, "operatorName", s.operatorName,
                         "fleetSize", s.fleet.size())));
         return out;
     }
@@ -156,9 +165,19 @@ public class RocSeatService {
 
     private Seat seat(long seatId) {
         Seat seat = seats.get(seatId);
-        if (seat == null) {
+        // 不可见与不存在同一响应（不泄露他租户席位存在性）
+        if (seat == null || !visible(seat)) {
             throw new IllegalArgumentException("unknown seat " + seatId);
         }
         return seat;
+    }
+
+    /** 席位可见性（2026-12-27 立项 H3）：全局管理员全见；租户域只看本租户创建的席位。 */
+    private boolean visible(Seat seat) {
+        Integer caller = TenantContext.getEffectiveTenantId();
+        if (caller == null) {
+            return true;
+        }
+        return seat.tenantId != null && seat.tenantId.equals(caller);
     }
 }

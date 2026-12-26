@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * Mesh 拓扑 REST 端点（M5 应急 mesh，FR-28）。
@@ -45,11 +47,21 @@ public class MeshController {
 
     private final MeshTopologyService topologyService;
     private final MeshPayloadService payloadService;
+    private final TenantVisibilityGuard visibilityGuard;
 
+    /** 兼容旧单测构造（无 registry 的守卫：全局域恒可见，租户域恒不可见）。 */
     public MeshController(MeshTopologyService topologyService,
                           MeshPayloadService payloadService) {
+        this(topologyService, payloadService, new TenantVisibilityGuard(null));
+    }
+
+    @Autowired
+    public MeshController(MeshTopologyService topologyService,
+                          MeshPayloadService payloadService,
+                          TenantVisibilityGuard visibilityGuard) {
         this.topologyService = topologyService;
         this.payloadService = payloadService;
+        this.visibilityGuard = visibilityGuard;
     }
 
     /**
@@ -73,6 +85,10 @@ public class MeshController {
                 return ResponseEntity.badRequest().body(
                         Map.of("error", "sysid must be in [1, 255]: " + sysid));
             }
+        }
+        // 2026-12-27 立项 H2：逐目标做租户可见性校验（严格口径；任一不可见即 404，不下发任何一帧）
+        for (int sysid : body.targetSysids) {
+            visibilityGuard.requireVisible(sysid);
         }
         if (body.payloadType < 0 || body.payloadType > 255) {
             return ResponseEntity.badRequest().body(
