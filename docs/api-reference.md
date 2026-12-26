@@ -1,6 +1,6 @@
 # NexusSky API 参考
 
-> 更新至 2026-12-14：439 个 REST API 端点（85 个含端点 Controller；完整归类见文末）
+> 更新至 2026-12-14：440 个 REST API 端点（85 个含端点 Controller；完整归类见文末）
 >
 > 基础设施：Spring Boot + MAVLink 协议 + JWT 认证 + OpenAPI 3.0: 注解
 >
@@ -909,7 +909,7 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/imu/data/1
 
 ### 基础路径 `/api/v1/mesh`
 
-**Controller**: `api/MeshController` | Mesh 拓扑 REST 端点（M5 应急 mesh，FR-28，全部只读）
+**Controller**: `api/MeshController` | Mesh 拓扑 REST 端点（M5 应急 mesh，FR-28；拓扑只读 + 业务载荷逐目的地发送）
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
@@ -918,6 +918,7 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/imu/data/1
 | GET | `/routes/{sysid}` | 获取单节点路由表（云端派生最短路） | - | 200 {sysid,routeCount,routes} / 404 |
 | GET | `/neighbors/{sysid}` | 获取单节点邻居表 | - | 200 {sysid,neighborCount,neighbors} / 404 |
 | GET | `/links` | 获取所有链路及质量分级（A-B 与 B-A 合并） | - | 200 {linkCount,links} |
+| POST | `/payload` | 逐目的地发送业务载荷 MESH_PAYLOAD（30066，需 OPERATOR） | {targetSysids,payloadType,payloadBase64,ttl} | 200 {requested,sent,failed,results} / 400 |
 
 ### 基础路径 `/api/v1/celltowers`
 
@@ -2340,7 +2341,7 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/auth/api-ke
 
 ### 基础路径 `/api/v1/openapi`
 
-**Controller**: `api/OpenApiExportController` | OpenAPI Spec 导出端点（需认证；覆盖全仓 **439 端点 / 386 路径**；仅 `springdoc.api-docs.enabled=true` 时可导出——prod 默认开、staging 默认关，关闭时 503）
+**Controller**: `api/OpenApiExportController` | OpenAPI Spec 导出端点（需认证；覆盖全仓 **440 端点 / 386 路径**；仅 `springdoc.api-docs.enabled=true` 时可导出——prod 默认开、staging 默认关，关闭时 503）
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
@@ -2856,7 +2857,7 @@ es.onerror = (e) => {
 | 视觉感知 | MultispectralController | /api/v1/multispectral | 2 |
 | 视觉感知 | ObstacleController | /api/v1/obstacle | 4 |
 | 硬件抽象 | HardwareDataController | /api/v1 | 8 |
-| 通信组网 | MeshController | /api/v1/mesh | 5 |
+| 通信组网 | MeshController | /api/v1/mesh | 6 |
 | 通信组网 | CellTowerController | /api/v1/celltowers | 6 |
 | 通信组网 | SatLinkController | /api/v1/sat-link | 8 |
 | 通信组网 | TerrainController | /api/v1/terrain | 4 |
@@ -2923,4 +2924,4 @@ es.onerror = (e) => {
 | 遥感设备环境历史 | EnvPayloadLedgerController | /api/v1/payload-env | 1 |
 | **合计** | **85 个含端点的 Controller** | | **439** |
 
-> **注**：代码实测 88 个标注 `@RestController` 的类，其中 **85 个含方法级映射，共 439 个端点**（232 GET / 169 POST / 18 PUT / 19 DELETE / 1 PATCH）；`ApiExceptionHandler`、`OpenApiConfig`、`LicenseModuleMap` 无方法级映射。`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件，不直接暴露 REST 端点。上表 85 行（含仅演练开关开启时存在的 `FaultInjectionController` 与 `delivery2/DeliveryController2`），端点列之和 = 439。
+> **注**：代码实测 88 个标注 `@RestController` 的类，其中 **85 个含方法级映射，共 440 个端点**（232 GET / 170 POST / 18 PUT / 19 DELETE / 1 PATCH）；`ApiExceptionHandler`、`OpenApiConfig`、`LicenseModuleMap` 无方法级映射。`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件，不直接暴露 REST 端点。上表 85 行（含仅演练开关开启时存在的 `FaultInjectionController` 与 `delivery2/DeliveryController2`），端点列之和 = 440。

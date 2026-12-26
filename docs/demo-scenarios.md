@@ -76,17 +76,17 @@
 
 ### 1.4 测试基线
 
-当前项目测试基线：**6733 tests，0 failures**（全部通过）。
+当前项目测试基线：**6751 tests，0 failures**（全部通过）。
 | 模块 | 测试数 | 说明 |
 |---|---|---|
-| mavlink-core | 537 | MAVLink 协议编解码、CRC 一致性 |
+| mavlink-core | 545 | MAVLink 协议编解码、CRC 一致性 |
 | orchestration-core | 126 | M9 五阶段编排引擎、覆盖优化、优先级/重规划、机队状态端口 |
 | drone-sim | 1382 | Mesh 路由、卫星链路、视觉感知、故障模拟 |
 | link-sim | 139 | 链路损伤、画像、控制通道 |
-| cloud-backend | 4448 | REST API、调度引擎、应急编排、安防联动、审批工作流 |
+| cloud-backend | 4458 | REST API、调度引擎、应急编排、安防联动、审批工作流 |
 | sdk-java | 60 | Java SDK |
 | regulator-sim | 41 | UOM 模拟器 |
-| **总计** | **6733** | 全部通过，0 failures |
+| **总计** | **6751** | 全部通过，0 failures |
 > 测试基线随里程碑推进持续增长，每个里程碑必须保持回归基线不退化。
 
 ### 1.5 P3 能力实现状态

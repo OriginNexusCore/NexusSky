@@ -24,10 +24,10 @@
 
 | 模块 | 技术 | 职责 | 替换为真硬件时 |
 |---|---|---|---|
-| `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 二进制协议栈（帧/CRC/消息编解码/UDP 传输，标准消息 + M0a–P2 扩展消息 30000–30065，共 53 条），**537 个单测，CRC 与官方逐字节一致** | 不需要换——PX4 原生说 MAVLink |
+| `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 二进制协议栈（帧/CRC/消息编解码/UDP 传输，标准消息 + M0a–P2 扩展消息 30000–30066，共 54 条），**545 个单测，CRC 与官方逐字节一致** | 不需要换——PX4 原生说 MAVLink |
 | `orchestration-core` | 纯 Java 17（仅 JDK） | 应急任务编排引擎（M9）：五阶段计划器（灾情测绘→覆盖规划→组网部署→持续服务→自愈）+ 覆盖优化 + 优先级/重规划，与仿真/云端解耦，宿主经端口接入 | 不需要换——真机执行由 cloud-backend 端口注入 |
 | `drone-sim` | 纯 Java 17 | 虚拟四轴：任务上传(Mission Protocol)、ARM/起飞/航点飞行/RTL 状态机、遥测 1-5Hz 广播 | 换成真飞控，UDP 端口不变 |
-| `cloud-backend` | Spring Boot 3.5 | MAVLink 设备网关、机队注册表、任务上传客户端、REST API（439 端点）、WebSocket 推送、JWT 安全认证、多租户隔离、应急编排引擎 | 不需要换 |
+| `cloud-backend` | Spring Boot 3.5 | MAVLink 设备网关、机队注册表、任务上传客户端、REST API（440 端点）、WebSocket 推送、JWT 安全认证、多租户隔离、应急编排引擎 | 不需要换 |
 | `gcs-web` | React 18 + MapLibre | Web 地面站：实时地图轨迹、飞行仪表 HUD、任务规划、命令下发、告警流、编队/喷洒/安防/应急等 **46 个导航键**（44 业务视图 + 2 管理项；按飞手/调度/指挥/分析四角色工作台组织） | 不需要换 |
 | `link-sim` | 纯 Java 17 | MAVLink/UDP 链路损伤代理：延迟/Gilbert-Elliot 突发丢包/令牌桶带宽/周期分区四引擎 + 7 种链路画像 + 一跳静态中继 | 不需要换——损伤模型本身就是要保留的实验变量 |
 | `regulator-sim` | 纯 Java 17 + JDK HttpServer | 模拟 CAAC UOM 监管平台 HTTP API（`/api/verify\|activate\|cancel\|telemetry\|records\|reset` 六端点 + `--delay-ms`/`--error-rate` 故障注入），独立进程，供 regulator 包集成测试与本地开发 | 不需要换——对接端是真 UOM 平台 |
@@ -578,11 +578,14 @@ ESP-NOW 用于近距离低延迟机间通讯（百元级），LoRa 用于远距�
 | 30061 | P2 | ClusterFormationMsg |
 | 30062 | P2 | DisasterModeStatusMsg |
 | 30063 | P2 | BuzzerControlMsg |
+| 30064 | M3 | ThermalHotspot |
+| 30065 | M2 | PayloadEnvStatus |
+| 30066 | M5 | MeshPayloadMsg |
 
-> 上表 14 行覆盖全部 **51 条**自定义消息（M0b/M1/M2/M3/M4/M5/M6/M7/M8/M9/M10/M11/
-> M12/M13/4a/P2），与 `MavlinkMessageInfo.EXTENDED_INFOS` 中 30000–30099 段的 51 个
-> 条目一一对应。此前本表漏列 30048–30056（9 条），即 M10–M13 全部消息；RID 用的
-> `OPEN_DRONE_ID_*`（12900–12915）是官方 msgId，不计入本表。
+> 上表 22 行覆盖全部 **54 条**自定义消息（M0b/M1/M2/M3/M4/M5/M6/M7/M8/M9/M10/M11/
+> M12/M13/4a/P2），与 `MavlinkMessageInfo.EXTENDED_INFOS` 中 30000–30100 段的 54 个
+> 条目一一对应。此前本表漏列 30048–30056（9 条），即 M10–M13 全部消息，以及 30064–30066；
+> RID 用的 `OPEN_DRONE_ID_*`（12900–12915）是官方 msgId，不计入本表。
 
 ## 飞行日志（flightlog，JSONL 落盘）
 
@@ -631,7 +634,7 @@ DB 行按精确时刻、JSONL 按文件名日期整天删，`<=0` 关闭清理�
 - `GET /v1/disaster/status` 灾害模式状态 · `POST /v1/disaster/budget` Budget 模式切换
 - `POST /v1/buzzer/control` 蜂鸣器控制 · `GET /v1/thermal/search` 热源搜救
 
-> 完整 API 文档详见 [docs/api-reference.md](docs/api-reference.md)，共 87 个 @RestController、439 REST 端点。
+> 完整 API 文档详见 [docs/api-reference.md](docs/api-reference.md)，共 87 个 @RestController、440 REST 端点。
 
 ## 硬件替换指南（“缺斤少两”补齐之路）
 
@@ -747,14 +750,14 @@ NexusSky/
 
 | 模块 | 单测数 |
 |---|---|
-| `mavlink-core` | 537 |
+| `mavlink-core` | 545 |
 | `orchestration-core` | 126 |
 | `drone-sim` | 1382 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4448 |
+| `cloud-backend` | 4458 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6733** |
+| **总计** | **6751** |
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写
 3230），根因不是"忘了改"而是没有任何信号会变红：加测试不会让文档过期这件事变红。
@@ -920,7 +923,7 @@ NexusSky/
   （曾起飞 + 相对高度回地），非任务状态机回调。
 - 模拟器使用简化气动模型（物理引擎 v2 已加入加速度/协调转弯/bank/姿态，但非真飞控级气动）
 - 微服务/K8s 暂不引入：模块化单体已够当前规模，拆分时机见设计文档讨论
-- MAVLink 核心消息 + 相机协议族（259/260/262/263/271）+ 扩展消息（30000–30064）；接真机时按需在 `MavlinkMessageInfo` + `messages/` 扩展
+- MAVLink 核心消息 + 相机协议族（259/260/262/263/271）+ 扩展消息（30000–30066）；接真机时按需在 `MavlinkMessageInfo` + `messages/` 扩展
 - **链路签名（MAVLink v2 signing）自 2026-10-01 起与官方逐字节对等**：签名块 13 字节
   （LINK_ID 1 + TIMESTAMP 6 **小端** + SIGNATURE 6 = `sha256_48`，即
   `SHA-256(secret + 帧头至CRC + linkId + timestamp)` 前 6 字节），重放规则改为"同流严格递增
@@ -1104,7 +1107,7 @@ NexusSky/
 - **安全认证：RBAC 已默认拒绝**。JWT + API Key + Spring Security + 三态租户域
   （有归属=本租户 / 无归属+ADMIN=显式全局 / 无归属+非 ADMIN=看不到任何租户数据）+
   审计日志 + License 管理；dev-mode 白名单便于本地开发（默认 false）。
-  2026-10-01 起 `RoleInterceptor` 已从"无注解即放行"翻为**无注解即 403**：439 个端点
+  2026-10-01 起 `RoleInterceptor` 已从"无注解即放行"翻为**无注解即 403**：440 个端点
   全部有显式声明——读=类级 `@RequireRole(OBSERVER)`、
   写=`OPERATOR`、配置/用户/密钥/租户/围栏/license 面=`ADMIN`，匿名入口只有登录与刷新两处
   `@PermitAll`；漏写注解由 `RbacEndpointCoverageTest` 反射逐个校验并判红，不靠文本扫描

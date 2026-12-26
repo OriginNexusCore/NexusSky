@@ -23,7 +23,7 @@ aerofleet.heartbeat-timeout-seconds=10  # 心跳超时
 
 ### 1.2 扩展消息注册
 
-NexusSky 已注册 51 条扩展消息（msgId 30000-30063，区间内含空号）。各区间分配如下：
+NexusSky 已注册 54 条扩展消息（msgId 30000-30066，区间内含空号）。各区间分配如下：
 
 | msgId 区间 | 里程碑 | 说明 |
 |---|---|---|

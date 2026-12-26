@@ -3,15 +3,21 @@ package io.aerofleet.cloud.api.controller;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot.LinkDto;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot.NeighborDto;
+import io.aerofleet.cloud.api.service.MeshPayloadService;
 import io.aerofleet.cloud.api.service.MeshTopologyService;
+import io.aerofleet.mavlink.messages.MeshPayloadMsg;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import io.aerofleet.cloud.security.RequireRole;
@@ -29,6 +35,7 @@ import io.aerofleet.cloud.security.Role;
  * GET /api/v1/mesh/routes/{sysid}     获取单节点路由表（云端派生最短路）
  * GET /api/v1/mesh/neighbors/{sysid}  获取单节点邻居表
  * GET /api/v1/mesh/links              获取所有链路及质量分级
+ * POST /api/v1/mesh/payload           逐目的地发送业务载荷（MESH_PAYLOAD，需 OPERATOR）
  * </pre>
  */
 @RestController
@@ -37,9 +44,85 @@ import io.aerofleet.cloud.security.Role;
 public class MeshController {
 
     private final MeshTopologyService topologyService;
+    private final MeshPayloadService payloadService;
 
-    public MeshController(MeshTopologyService topologyService) {
+    public MeshController(MeshTopologyService topologyService,
+                          MeshPayloadService payloadService) {
         this.topologyService = topologyService;
+        this.payloadService = payloadService;
+    }
+
+    /**
+     * 逐目的地发送业务载荷（MESH_PAYLOAD, msgId=30066）。
+     * <p>
+     * 每个目标节点一条独立帧，不广播；返回逐目标成功/失败，调用方据此知道哪一跳没发出。
+     */
+    @PostMapping("/payload")
+    @RequireRole(Role.OPERATOR)
+    public ResponseEntity<Map<String, Object>> sendPayload(@RequestBody PayloadRequest body) {
+        if (body.targetSysids == null || body.targetSysids.isEmpty()) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", "targetSysids must not be empty"));
+        }
+        if (new LinkedHashSet<>(body.targetSysids).size() != body.targetSysids.size()) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", "targetSysids must not contain duplicates"));
+        }
+        for (int sysid : body.targetSysids) {
+            if (sysid < 1 || sysid > 255) {
+                return ResponseEntity.badRequest().body(
+                        Map.of("error", "sysid must be in [1, 255]: " + sysid));
+            }
+        }
+        if (body.payloadType < 0 || body.payloadType > 255) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", "payloadType must be in [0, 255]"));
+        }
+        if (body.ttl < 0 || body.ttl > 255) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", "ttl must be in [0, 255]"));
+        }
+        byte[] payload;
+        try {
+            payload = Base64.getDecoder().decode(body.payloadBase64 == null ? "" : body.payloadBase64);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", "payloadBase64 is not valid base64"));
+        }
+        if (payload.length > MeshPayloadMsg.MAX_PAYLOAD) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", "payload exceeds 64 bytes: " + payload.length));
+        }
+        int ttl = body.ttl == 0 ? 3 : body.ttl;
+        List<MeshPayloadService.SendResult> results =
+                payloadService.sendToAll(body.targetSysids, body.payloadType, payload, ttl);
+        List<Map<String, Object>> resultList = new ArrayList<>();
+        int sent = 0;
+        for (MeshPayloadService.SendResult r : results) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("sysid", r.sysid());
+            item.put("ok", r.ok());
+            if (r.error() != null) {
+                item.put("error", r.error());
+            } else {
+                sent++;
+            }
+            resultList.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("requested", results.size());
+        result.put("sent", sent);
+        result.put("failed", results.size() - sent);
+        result.put("results", resultList);
+        return ResponseEntity.ok(result);
+    }
+
+    /** POST /payload 请求体。 */
+    public static final class PayloadRequest {
+        public List<Integer> targetSysids;
+        public int payloadType;
+        public String payloadBase64;
+        public int ttl;
     }
 
     /** FR-28 获取全网拓扑（2026-12-23 D4：全网视图无租户过滤，收紧为仅 ADMIN）。 */

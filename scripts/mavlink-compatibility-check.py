@@ -4,7 +4,7 @@ NexusSky MAVLink 协议兼容性验证脚本。
 
 验证内容：
   1. 标准 MAVLink 消息（HEARTBEAT, ATTITUDE, GLOBAL_POSITION_INT 等）编解码正确性
-  2. NexusSky 扩展消息（msgId 30000-30063，私有方言段 30000-30099）编解码一致性
+  2. NexusSky 扩展消息（msgId 30000-30066，私有方言段 30000-30099）编解码一致性
   3. MAVLink v1 vs v2 帧兼容性
   4. 与 cloud-backend（UDP 14550）的端到端往返验证
   5. （需 pymavlink）标准消息 CRC_EXTRA 与 pymavlink 官方定义逐条比对
@@ -540,8 +540,8 @@ def test_standard_messages_codec():
 
 
 def test_extension_messages_codec():
-    """NexusSky 扩展消息（30000-30063）编解码一致性。"""
-    step("NexusSky 扩展消息（30000-30063）编解码一致性")
+    """NexusSky 扩展消息（30000-30066）编解码一致性。"""
+    step("NexusSky 扩展消息（30000-30066）编解码一致性")
 
     # SPRAY_STATUS（具体字段编解码）
     ss = encode_spray_status(enabled=1, rate=250, remaining=48000,
@@ -556,7 +556,7 @@ def test_extension_messages_codec():
     check("SPRAY_STATUS drift 往返一致", dec["drift"] == -150)
 
     # 所有扩展消息的帧层透传往返（含可变长度消息）
-    step("扩展消息帧层透传往返（全部 30000-30063）")
+    step("扩展消息帧层透传往返（全部 30000-30066）")
     for msg_id, name, length, crc_extra in EXTENSION_MESSAGES:
         # 可变长度用 8 字节示例 payload；定长用声明长度
         plen = 8 if length < 0 else length
@@ -632,7 +632,7 @@ def test_msg_id_no_conflict():
 def test_official_allocation_no_conflict():
     """私有扩展 msgId 不得命中官方方言已分配的 msgId（嵌入快照，离线可用）。
 
-    2026-10 治理搬迁（420-483 → 30000-30063）的动机：旧段落在 common.xml 官方
+    2026-10 治理搬迁（420-483 → 30000-30066）的动机：旧段落在 common.xml 官方
     分配带 300-10000 内，官方随时可能启用（420/437/440 已实锤冲突）。本检查
     保证搬迁后不再出现同类冲突。
     """

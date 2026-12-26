@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.api.controller;
 
+import io.aerofleet.cloud.api.service.MeshPayloadService;
 import io.aerofleet.cloud.api.service.MeshTopologyService;
 import io.aerofleet.mavlink.messages.MeshNeighborTableMsg;
 import org.junit.jupiter.api.BeforeEach;
@@ -7,6 +8,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
 
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -22,11 +25,25 @@ class MeshControllerTest {
 
     private MeshTopologyService service;
     private MeshController controller;
+    private final List<Integer> sentSysids = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         service = new MeshTopologyService();
-        controller = new MeshController(service);
+        sentSysids.clear();
+        MeshPayloadService payloadService =
+                MeshPayloadService.withSink((sysid, frame) -> sentSysids.add(sysid));
+        controller = new MeshController(service, payloadService);
+    }
+
+    private static MeshController.PayloadRequest payloadRequest(List<Integer> targets,
+                                                               int type, byte[] payload, int ttl) {
+        MeshController.PayloadRequest req = new MeshController.PayloadRequest();
+        req.targetSysids = targets;
+        req.payloadType = type;
+        req.payloadBase64 = Base64.getEncoder().encodeToString(payload);
+        req.ttl = ttl;
+        return req;
     }
 
     private static MeshNeighborTableMsg reportOf(int sysid, int... neighborSysids) {
@@ -155,5 +172,67 @@ class MeshControllerTest {
         ResponseEntity<Map<String, Object>> resp = controller.getLinks();
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         assertThat(resp.getBody().get("linkCount")).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("POST /payload 逐目标发送并返回 sent/failed 计数")
+    void postPayloadSendsPerTarget() {
+        ResponseEntity<Map<String, Object>> resp = controller.sendPayload(
+                payloadRequest(List.of(3, 4), 1, new byte[]{0x10, 0x20}, 3));
+        assertThat(resp.getStatusCode().value()).isEqualTo(200);
+        assertThat(resp.getBody().get("requested")).isEqualTo(2);
+        assertThat(resp.getBody().get("sent")).isEqualTo(2);
+        assertThat(resp.getBody().get("failed")).isEqualTo(0);
+        assertThat(sentSysids).containsExactly(3, 4);
+    }
+
+    @Test
+    @DisplayName("POST /payload 空目标列表 → 400")
+    void postPayloadEmptyTargetsRejected() {
+        ResponseEntity<Map<String, Object>> resp = controller.sendPayload(
+                payloadRequest(List.of(), 0, new byte[]{1}, 3));
+        assertThat(resp.getStatusCode().value()).isEqualTo(400);
+        assertThat(sentSysids).isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /payload 重复目标 → 400（避免同帧发两次）")
+    void postPayloadDuplicateTargetsRejected() {
+        ResponseEntity<Map<String, Object>> resp = controller.sendPayload(
+                payloadRequest(List.of(3, 3), 0, new byte[]{1}, 3));
+        assertThat(resp.getStatusCode().value()).isEqualTo(400);
+        assertThat(sentSysids).isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /payload sysid 越界 → 400")
+    void postPayloadInvalidSysidRejected() {
+        assertThat(controller.sendPayload(payloadRequest(List.of(0), 0, new byte[]{1}, 3))
+                .getStatusCode().value()).isEqualTo(400);
+        assertThat(controller.sendPayload(payloadRequest(List.of(256), 0, new byte[]{1}, 3))
+                .getStatusCode().value()).isEqualTo(400);
+        assertThat(sentSysids).isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /payload 非法 base64 → 400")
+    void postPayloadBadBase64Rejected() {
+        MeshController.PayloadRequest req = new MeshController.PayloadRequest();
+        req.targetSysids = List.of(1);
+        req.payloadType = 0;
+        req.payloadBase64 = "!!!not-base64!!!";
+        req.ttl = 3;
+        ResponseEntity<Map<String, Object>> resp = controller.sendPayload(req);
+        assertThat(resp.getStatusCode().value()).isEqualTo(400);
+        assertThat(sentSysids).isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /payload 载荷超过 64 字节 → 400")
+    void postPayloadOversizeRejected() {
+        ResponseEntity<Map<String, Object>> resp = controller.sendPayload(
+                payloadRequest(List.of(1), 0, new byte[65], 3));
+        assertThat(resp.getStatusCode().value()).isEqualTo(400);
+        assertThat(sentSysids).isEmpty();
     }
 }

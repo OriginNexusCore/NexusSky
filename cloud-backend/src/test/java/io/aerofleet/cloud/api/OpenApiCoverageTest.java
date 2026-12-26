@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *       为空 ⇒ 导出 JSON 的 {@code paths={}}（实测 paths=0）。</li>
  * </ol>
  * 修复后：导出走 {@code OpenApiWebMvcResource}（遍历 HandlerMapping），扫描范围改为
- * {@code io.aerofleet.cloud}，操作数与代码实测的 439 端点一致。
+ * {@code io.aerofleet.cloud}，操作数与代码实测的 440 端点一致。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "springdoc.api-docs.enabled=true",
@@ -56,7 +56,7 @@ class OpenApiCoverageTest {
     }
 
     @Test
-    @DisplayName("导出端点返回非空 spec，覆盖此前四个包之外的 Controller，操作数=439")
+    @DisplayName("导出端点返回非空 spec，覆盖此前四个包之外的 Controller，操作数=440")
     void exportEndpointCoversAllControllerPackages() throws Exception {
         OpenApiExportController controller = context.getBean(OpenApiExportController.class);
         MockHttpServletRequest request =
@@ -77,7 +77,7 @@ class OpenApiCoverageTest {
         assertThat(paths.has("/api/v1/orch/plans")).as("orch 必须在 spec 里").isTrue();
 
         assertThat(operations(paths))
-                .as("439 端点口径（scripts/count-rest-endpoints.py）")
-                .isEqualTo(439);
+                .as("440 端点口径（scripts/count-rest-endpoints.py）")
+                .isEqualTo(440);
     }
 }
