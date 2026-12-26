@@ -1,7 +1,11 @@
 package io.aerofleet.cloud.commadapt;
 
+import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.mavlink.messages.MeshNeighborTableMsg;
+import io.aerofleet.mavlink.messages.SatLinkStatusMsg;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -9,6 +13,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -18,7 +23,15 @@ import java.util.concurrent.ThreadLocalRandom;
  * 定期采集三种通信链路（mesh/卫星/基站）的质量指标，
  * 为每架无人机生成综合通信质量评分。
  * <p>
- * 采集采用模拟实现：为每种链路类型生成随机但合理的质量指标。
+ * 数据来源分两层（2026-12-27 起）：
+ * <ul>
+ *   <li><b>实测层</b>：监听设备遥测帧——mesh 邻居表（{@link MeshNeighborTableMsg}，
+ *       实测 RSSI）与卫星链路状态（{@link SatLinkStatusMsg}，实测延迟/带宽），
+ *       覆盖对应字段并记入 {@code measuredFields}；样本超过
+ *       {@link #MEASURED_STALENESS_MS} 未刷新则视为过期，回退占位值。</li>
+ *   <li><b>占位层</b>：无实测覆盖的指标（以及蜂窝链路——当前无逐机链路质量遥测帧）
+ *       仍由随机占位值填充，整条 {@code simulated} 语义见 {@link LinkQuality}。</li>
+ * </ul>
  *
  * @see LinkQuality
  * @see CommQualityScore
@@ -31,6 +44,70 @@ public class LinkQualityMonitor {
     /** 各无人机的最新链路质量数据：sysid → (linkType → LinkQuality) */
     private final Map<Integer, Map<LinkQuality.LinkType, LinkQuality>> qualityData =
             new ConcurrentHashMap<>();
+
+    /**
+     * 实测样本新鲜窗口：超过该时长的遥测样本视为过期，采集时回退占位值。
+     * <p>
+     * 设备侧 mesh 拓扑/卫星状态上报周期均为 2s（MeshRouterConfig/SatRelayConfig），
+     * 30s 窗口容忍连续 15 次丢报，不至于频繁在实测/占位之间抖动。
+     */
+    static final long MEASURED_STALENESS_MS = 30_000L;
+
+    /** 各无人机的最新实测样本：sysid → (linkType → 样本)。值只含遥测帧真正携带的指标。 */
+    private final Map<Integer, Map<LinkQuality.LinkType, MeasuredSample>> measuredData =
+            new ConcurrentHashMap<>();
+
+    /** 一条设备遥测实测样本：timestamp 取自帧内时间戳，values 只放帧里有的指标。 */
+    private record MeasuredSample(long timestamp, Map<String, Double> values) {
+        double value(String field) {
+            Double v = values.get(field);
+            return v == null ? Double.NaN : v;
+        }
+    }
+
+    /**
+     * mesh 邻居表遥测 → 实测 RSSI。
+     * <p>
+     * 一帧含多个邻居，取 RSSI 最强（数值最大，dBm 为负）的邻居作为该机 mesh 链路信号；
+     * 帧内时间戳作为样本时间。邻居表没有延迟/带宽/丢包/抖动，这些指标继续走占位值。
+     */
+    @EventListener(condition = "#event.msgId == T(io.aerofleet.mavlink.messages.MeshNeighborTableMsg).ID")
+    public void onMeshNeighborTableEvent(MavlinkMessageEvent event) {
+        MeshNeighborTableMsg msg = (MeshNeighborTableMsg) event.getMessage();
+        Double bestRssi = null;
+        for (MeshNeighborTableMsg.NeighborInfo n : msg.neighbors) {
+            if (bestRssi == null || n.rssiDbm() > bestRssi) {
+                bestRssi = (double) n.rssiDbm();
+            }
+        }
+        if (bestRssi == null) {
+            return;
+        }
+        measuredData.computeIfAbsent(event.getSysid(), k -> new ConcurrentHashMap<>())
+                .put(LinkQuality.LinkType.MESH, new MeasuredSample(
+                        msg.timestamp, Map.of(LinkQuality.F_RSSI_DBM, bestRssi)));
+    }
+
+    /**
+     * 卫星链路状态遥测 → 实测延迟/带宽。
+     * <p>
+     * 仅记录 visible=1 的样本（不可见即链路不可用，保留旧样本让其自然过期）；
+     * 带宽帧内单位 Mbps，统一换算为 kbps。注意 {@code simFlag=1}（设备侧仿真）的帧
+     * 仍算设备遥测——dataSource 回答的是"云端是否编造"，设备内部数据源由
+     * {@code simFlag} 自行暴露（{@code SatLinkMonitorService} 已透出）。
+     */
+    @EventListener(condition = "#event.msgId == T(io.aerofleet.mavlink.messages.SatLinkStatusMsg).ID")
+    public void onSatLinkStatusEvent(MavlinkMessageEvent event) {
+        SatLinkStatusMsg msg = (SatLinkStatusMsg) event.getMessage();
+        if (!msg.isVisible()) {
+            return;
+        }
+        Map<String, Double> values = Map.of(
+                LinkQuality.F_LATENCY_MS, (double) msg.delayMs,
+                LinkQuality.F_BANDWIDTH_KBPS, msg.bandwidthMbps * 1000.0);
+        measuredData.computeIfAbsent(event.getSysid(), k -> new ConcurrentHashMap<>())
+                .put(LinkQuality.LinkType.SATELLITE, new MeasuredSample(msg.timestamp, values));
+    }
 
 
     /**
@@ -55,8 +132,23 @@ public class LinkQualityMonitor {
      * @return 三种链路的质量列表
      */
     public List<LinkQuality> collectQuality(int sysid) {
+        return collectQuality(sysid, System.currentTimeMillis());
+    }
+
+    /**
+     * 采集指定无人机的三种链路质量（可注入当前时间，测试过期回退用）。
+     * <p>
+     * 先生成三条占位链路，再用未过期的实测样本覆盖对应字段：
+     * 被覆盖的指标记入 {@code measuredFields}；一条里只要有任一实测字段，
+     * {@code simulated} 即为 false（语义见 {@link LinkQuality}）。
+     *
+     * @param sysid 无人机 systemId
+     * @param nowMs 当前时间（epoch ms）
+     * @return 三种链路的质量列表
+     */
+    List<LinkQuality> collectQuality(int sysid, long nowMs) {
         List<LinkQuality> qualities = new ArrayList<>(3);
-        long now = System.currentTimeMillis();
+        long now = nowMs;
 
         // MESH 链路：低延迟、中等带宽、信号较强
         LinkQuality mesh = new LinkQuality(
@@ -97,9 +189,13 @@ public class LinkQualityMonitor {
         );
         qualities.add(cellular);
 
-        // 显式标记模拟来源：这三条链路的数值是随机生成的占位值，不是真实测量。
+        // 用未过期的实测样本覆盖占位值，并按实测覆盖情况推导 simulated 标记。
+        Map<LinkQuality.LinkType, MeasuredSample> samples = measuredData.get(sysid);
         for (LinkQuality lq : qualities) {
-            lq.setSimulated(true);
+            MeasuredSample sample = samples == null ? null : samples.get(lq.getLinkType());
+            Set<String> measured = applyMeasured(lq, sample, now);
+            lq.setMeasuredFields(measured);
+            lq.setSimulated(measured.isEmpty());
         }
 
         // P1-fix: 使用 ConcurrentHashMap 替代 EnumMap，保证多线程安全
@@ -113,6 +209,40 @@ public class LinkQualityMonitor {
                 sysid, mesh.getLatencyMs(), satellite.getLatencyMs(), cellular.getLatencyMs());
 
         return qualities;
+    }
+
+    /**
+     * 把实测样本覆盖到链路数据上（仅覆盖样本里真正携带的指标），返回实测字段名集合。
+     * <p>
+     * 样本缺失或已过 {@link #MEASURED_STALENESS_MS} 未刷新时不覆盖，返回空集
+     * （整条回退占位值——宁可诚实标注"模拟"，也不用旧值冒充实测）。
+     */
+    private static Set<String> applyMeasured(LinkQuality lq, MeasuredSample sample, long now) {
+        if (sample == null || now - sample.timestamp() > MEASURED_STALENESS_MS) {
+            return java.util.Collections.emptySet();
+        }
+        java.util.Set<String> measured = new java.util.LinkedHashSet<>();
+        double v = sample.value(LinkQuality.F_LATENCY_MS);
+        if (!Double.isNaN(v)) {
+            lq.setLatencyMs(v);
+            measured.add(LinkQuality.F_LATENCY_MS);
+        }
+        v = sample.value(LinkQuality.F_BANDWIDTH_KBPS);
+        if (!Double.isNaN(v)) {
+            lq.setBandwidthKbps(v);
+            measured.add(LinkQuality.F_BANDWIDTH_KBPS);
+        }
+        v = sample.value(LinkQuality.F_PACKET_LOSS_PCT);
+        if (!Double.isNaN(v)) {
+            lq.setPacketLossPct(v);
+            measured.add(LinkQuality.F_PACKET_LOSS_PCT);
+        }
+        v = sample.value(LinkQuality.F_RSSI_DBM);
+        if (!Double.isNaN(v)) {
+            lq.setRssiDbm(v);
+            measured.add(LinkQuality.F_RSSI_DBM);
+        }
+        return measured;
     }
 
     /**
@@ -187,6 +317,9 @@ public class LinkQualityMonitor {
      * 计算单条链路的质量评分（0-100）。
      * <p>
      * 评分权重：延迟40% + 带宽30% + 丢包20% + RSSI10%。
+     * <p>
+     * 若链路带实测字段（{@link LinkQuality#getMeasuredFields()} 非空），只对实测指标
+     * 计分并按其权重归一化——占位值不参与计分，避免未实测指标（占位随机数）扭曲实测结论。
      *
      * @param lq 链路质量数据
      * @return 质量评分（0-100）
@@ -204,7 +337,32 @@ public class LinkQualityMonitor {
         // RSSI评分：信号越强越好，-100dBm=0分，-20dBm=100分
         double rssiScore = Math.max(0, Math.min(100, ((lq.getRssiDbm() + 100) / 80.0) * 100));
 
-        // 加权综合评分
+        Set<String> measured = lq.getMeasuredFields();
+        if (measured != null && !measured.isEmpty()) {
+            double weighted = 0;
+            double weightSum = 0;
+            if (measured.contains(LinkQuality.F_LATENCY_MS)) {
+                weighted += latencyScore * 0.4;
+                weightSum += 0.4;
+            }
+            if (measured.contains(LinkQuality.F_BANDWIDTH_KBPS)) {
+                weighted += bandwidthScore * 0.3;
+                weightSum += 0.3;
+            }
+            if (measured.contains(LinkQuality.F_PACKET_LOSS_PCT)) {
+                weighted += packetLossScore * 0.2;
+                weightSum += 0.2;
+            }
+            if (measured.contains(LinkQuality.F_RSSI_DBM)) {
+                weighted += rssiScore * 0.1;
+                weightSum += 0.1;
+            }
+            if (weightSum > 0) {
+                return (int) Math.round(weighted / weightSum);
+            }
+        }
+
+        // 加权综合评分（无实测字段，或实测集合不含任何计分指标时走原公式）
         double overall = latencyScore * 0.4
                 + bandwidthScore * 0.3
                 + packetLossScore * 0.2
@@ -263,5 +421,6 @@ public class LinkQualityMonitor {
      */
     public void removeDrone(int sysid) {
         qualityData.remove(sysid);
+        measuredData.remove(sysid);
     }
 }

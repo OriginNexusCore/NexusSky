@@ -18,6 +18,15 @@ public class LinkQuality {
         CELLULAR
     }
 
+    /** 实测指标名：延迟（{@code measuredFields} 里用，与 JSON 字段同名） */
+    public static final String F_LATENCY_MS = "latencyMs";
+    /** 实测指标名：带宽 */
+    public static final String F_BANDWIDTH_KBPS = "bandwidthKbps";
+    /** 实测指标名：丢包率 */
+    public static final String F_PACKET_LOSS_PCT = "packetLossPct";
+    /** 实测指标名：信号强度 */
+    public static final String F_RSSI_DBM = "rssiDbm";
+
     /** 链路类型 */
     private LinkType linkType;
     /** 延迟（毫秒） */
@@ -37,10 +46,22 @@ public class LinkQuality {
     /**
      * 是否为模拟值（非真实链路测量）。
      * <p>
-     * 当前唯一生产者 {@link LinkQualityMonitor} 没有真实遥测输入，产出的是随机生成的
-     * 占位值；该标记让 API/UI 能明确区分"模拟"与"实测"，避免把编造数值当真实链路质量。
+     * 语义（2026-12-27 起与 {@link #measuredFields} 配合）：
+     * <ul>
+     *   <li>{@code true}：本条不含任何真实遥测字段，全部数值是生产者生成的占位值；</li>
+     *   <li>{@code false}：本条至少含一个来自设备遥测的字段（具体哪些字段是实测看
+     *       {@code measuredFields}，未列出的字段仍是占位值）。</li>
+     * </ul>
+     * 该标记让 API/UI 能明确区分"模拟"与"实测"，避免把编造数值当真实链路质量。
      */
     private boolean simulated;
+    /**
+     * 本条中来自真实设备遥测的指标名集合（取值见 F_* 常量；空集 = 整条是占位值）。
+     * <p>
+     * 逐字段记录是因为当前遥测帧只能覆盖部分指标：mesh 邻居表只有 RSSI，
+     * 卫星状态只有延迟/带宽；未实测字段仍由占位值填充，调用方据此甄别。
+     */
+    private java.util.Set<String> measuredFields = java.util.Collections.emptySet();
 
     public boolean isSimulated() {
         return simulated;
@@ -48,6 +69,16 @@ public class LinkQuality {
 
     public void setSimulated(boolean simulated) {
         this.simulated = simulated;
+    }
+
+    public java.util.Set<String> getMeasuredFields() {
+        return measuredFields;
+    }
+
+    public void setMeasuredFields(java.util.Set<String> measuredFields) {
+        this.measuredFields = measuredFields == null
+                ? java.util.Collections.emptySet()
+                : java.util.Set.copyOf(measuredFields);
     }
 
     public LinkQuality() {

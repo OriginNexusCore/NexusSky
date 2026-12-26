@@ -13,6 +13,20 @@
 - 测试：新增 4 个测试类 13 例（网格查图/限飞/RF、几何连通/移除/遥测边、在线校验/越界/异常/覆盖面积、可用性/台账）；`EmergencyOrchEngineServiceTest` 8 例不变。
 - 计数：Java 6751→6764（+13）、cloud-backend 4458→4471；前端 727 不变；端点数不变（引擎无新 REST）。
 
+## [Unreleased] — feat(commadapt): 通信质量真实遥测接入（mesh RSSI / 卫星延迟带宽）
+
+2026-12-27 收口复核报告「通信质量真实遥测源」遗留项：此前 LinkQualityMonitor 三条链路全部随机数造值（collectQuality 纯占位），dataSource=MEASURED 路径永远不会触发。
+
+- `LinkQualityMonitor`（`cloud-backend/src/main/java/io/aerofleet/cloud/commadapt/`）监听设备遥测帧：
+  - MESH 邻居表（30034）取最强邻居 `rssiDbm`；SATELLITE 状态（30039）`visible==1` 时取 `delayMs`/`bandwidthMbps×1000`；按帧时间戳记录、30s 新鲜窗口（`MEASURED_STALENESS_MS`）过期回退占位；`removeDrone` 同步清实测样本。
+  - `collectQuality(int,long)`：覆盖实测字段并返回 `measuredFields`（未覆盖/过期 → 空集 → 全占位）。
+- `LinkQuality` 新增 `measuredFields`（逐字段标注哪些指标来自真实遥测）；`simulated` 语义改为「无任何实测字段」。
+- `calculateLinkScore` 对带实测字段的条目只对实测指标按权重（延迟 .4 / 带宽 .3 / 丢包 .2 / RSSI .1）归一化计分——占位随机数不再扭曲实测结论；`AdaptiveRouter`/`FailoverManager` 复用同一静态方法自动受益。
+- `CommSituationController`：`dataSource=MEASURED` 判定改为「该链路含实测字段」；details 每条新增 `measuredFields`。
+- 蜂窝（CELLULAR）当前无逐机链路质量遥测帧（`CellTowerStatusMsg` 是基站侧容量数据），继续占位——诚实标注，不编造。
+- 测试：新增 `LinkQualityMonitorMeasuredTest` 7 例（RSSI 覆盖、延迟/带宽换算、不可见不采样、过期回退、移除清理、两种归一化计分）。
+- 计数：Java 6764→6771（+7）、cloud-backend 4471→4478；前端 727 不变；端点数不变（无新 REST）。
+
 ## [Unreleased] — feat(mesh): Mesh 业务载荷逐目的地转发（MESH_PAYLOAD 30066 + POST /api/v1/mesh/payload）
 
 2026-12-26 补齐复核报告「仍未闭合」项 Mesh 载荷转发：此前只有 30030–30034 的路由/心跳消息，应用层字节无法经 mesh 下发。
@@ -4700,7 +4714,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-26 共有 381 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-27 共有 382 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5192,7 +5206,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 381 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 382 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

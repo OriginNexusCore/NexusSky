@@ -40,8 +40,9 @@ import java.util.Set;
  * 没有权威来源（DeviceRegistry 不跟踪链路态）。在拿到真机链路态之前只建议、不强制执行，
  * 与既有 {@code POST /api/v1/comm-adapt/switch/{sysid}} 人工入口口径一致。
  *
- * <p>链路质量数值本身仍是 {@link LinkQualityMonitor} 的模拟实现（其 javadoc 已声明）；
- * 真实指标由 link-sim 接入时替换该采集实现，本层接线不需要再改。
+ * <p>链路质量指标：mesh（邻居表 RSSI）与卫星（SAT_LINK_STATUS 延迟/带宽）已接入设备遥测
+ * （{@link LinkQualityMonitor} 按帧记录、30s 新鲜窗口过期回退占位，逐字段记 measuredFields）；
+ * 蜂窝仍无逐机遥测帧、继续占位。未列出在 measuredFields 里的字段仍是占位值。
  */
 @Service
 public class CommAdaptAdvisoryService {
