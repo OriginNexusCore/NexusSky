@@ -156,6 +156,34 @@
         {"kind": "file_exists", "path": "deploy/k8s/cloud-backend.yaml"}
       ],
       "contradicting_phrases": []
+    },
+    {
+      "id": "readme_positioning_term",
+      "label": "对外第一页定位口径（README / ROADMAP / architecture 与白皮书 §1.1「多机协同调度云平台中间件」一致）",
+      "status": "done",
+      "in_gap_table": false,
+      "note": "2026-12-28 收口（12-26/12-27 外部报告 P0）：README 标题/定位段、architecture 版本此前与白皮书口径冲突 7 天（「无人机智能操控系统 / 骨架」vs「多机协同调度云平台中间件」）；根因是白皮书的定位口径没有门禁盯住对外第一页。本事实把「第一页必须出现白皮书定位词、不得再出现旧词」变成证据，改回旧词即红。",
+      "evidence": [
+        {"kind": "file_contains", "path": "README.md", "text": "多机协同调度云平台中间件"},
+        {"kind": "file_contains", "path": "docs/architecture.md", "text": "多机协同调度云平台中间件"},
+        {"kind": "file_not_contains", "path": "README.md", "text": "无人机智能操控系统"},
+        {"kind": "file_not_contains", "path": "README.md", "text": "智能控制系统骨架"},
+        {"kind": "file_contains", "path": "docs/architecture.md", "text": "orchestration-core"}
+      ],
+      "contradicting_phrases": []
+    },
+    {
+      "id": "license_mode",
+      "label": "许可模式（专有软件 Proprietary，非开源——LICENSE 与对外口径一致）",
+      "status": "done",
+      "in_gap_table": false,
+      "note": "LICENSE 是《NexusSky 专有软件许可协议》；README「许可与商业授权」明确写「不是开源项目」。ROADMAP「商业模式定位」此前写「开源核心 + 私有化交付」与 LICENSE 冲突——2026-12-28 改为「专有软件（Proprietary，非开源）」。本事实把两处对外口径钉住。",
+      "evidence": [
+        {"kind": "file_contains", "path": "LICENSE", "text": "专有软件许可协议"},
+        {"kind": "file_contains", "path": "README.md", "text": "不是开源项目"},
+        {"kind": "file_not_contains", "path": "ROADMAP.md", "text": "开源核心"}
+      ],
+      "contradicting_phrases": []
     }
   ]
 }

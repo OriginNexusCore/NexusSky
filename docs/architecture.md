@@ -1,6 +1,10 @@
 # NexusSky 系统架构
 
-> **版本**：v1.0 | **日期**：2026-09-17
+> **版本**：v1.1 | **日期**：2026-12-28（v1.0 2026-09-17；v1.1 补 `orchestration-core` / `sdk-java` / `regulator-sim` 三个模块、JWT RS256 口径与 30064–30066 消息）
+
+> **定位**：NexusSky（天枢）是兼容多厂商飞控协议（MAVLink 中立）的**多机协同调度云平台中间件**——
+> 客户自带飞机，平台提供机队注册、任务编排、链路组网与应急指挥的中间层能力（完整表述见
+> [`PRODUCT-POSITIONING.md`](PRODUCT-POSITIONING.md)）。
 
 ---
 
@@ -120,23 +124,39 @@ graph LR
     subgraph "Maven 多模块"
         POM[pom.xml<br/>父 POM]
         MAV[mavlink-core]
+        ORCH[orchestration-core]
         SIM[drone-sim]
         LINK[link-sim]
         CLOUD[cloud-backend]
+        REGSIM[regulator-sim]
+        SDK[sdk-java]
         WEB[gcs-web]
     end
 
     POM --> MAV
+    POM --> ORCH
     POM --> SIM
     POM --> LINK
     POM --> CLOUD
+    POM --> REGSIM
+    POM --> SDK
     POM --> WEB
 
     SIM --> MAV
+    SIM --> ORCH
+    SIM --> LINK
     CLOUD --> MAV
+    CLOUD --> ORCH
+    CLOUD --> SIM
+    CLOUD --> REGSIM
     LINK --> MAV
     WEB --> CLOUD
 ```
+
+> 依赖按各模块 `pom.xml` 的实际依赖连边（`orchestration-core` / `sdk-java` / `regulator-sim`
+> 无模块内依赖；`cloud-backend → drone-sim / regulator-sim` 为测试与联调所用）。
+> 2026-12-28 补：此前本节只画了 5 个模块——`orchestration-core`（2026-12 拆出）、`sdk-java`、
+> `regulator-sim` 缺位。
 
 ---
 
@@ -204,7 +224,7 @@ graph TB
     RL_F[TenantInterceptor<br/>API 限流]
     CTRL[Controller]
     SVC[Service]
-    JWT[JwtTokenProvider<br/>HMAC-SHA256]
+    JWT[JwtTokenProvider<br/>RS256 / HS256]
 
     REQ --> SEC_F
     SEC_F -->|dev-mode=true| CTRL
@@ -239,3 +259,4 @@ graph TB
 | 30055-30056 | TwinStateSync/PredictionResult | M13 | 数字孪生 |
 | 30057-30059 | AlarmTrigger/AlarmAck/SurveillanceStatus | 4a | 安防报警 |
 | 30060-30063 | QoSRouteDecision/ClusterFormation/DisasterModeStatus/BuzzerControl | P2 | 灾害应急通讯组网扩展 |
+| 30064-30066 | ThermalHotspot / PayloadEnvStatus / MeshPayload | M3 / 遥感环境 / M5 | 热成像热点 / 遥感设备环境读数 / Mesh 业务载荷（逐目的地转发） |
