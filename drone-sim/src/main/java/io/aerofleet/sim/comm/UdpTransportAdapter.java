@@ -65,6 +65,21 @@ public final class UdpTransportAdapter implements MavlinkTransport {
         }
     }
 
+    /**
+     * 单播到明确指定的下一跳地址；否则退回默认目标（如 mesh 组播地址）。
+     * <p>
+     * MeshRouter 的 RREP 与数据转发必须发往真实 nextHop，不能沿用“发往最近对端”
+     * 的兜底，否则每条路由都会广播到所有邻居，既污染链路也无法形成可控的多跳转发。
+     */
+    @Override
+    public void send(MavlinkFrame frame, InetSocketAddress destination) throws IOException {
+        if (destination != null) {
+            transport.send(frame, destination);
+        } else {
+            send(frame);
+        }
+    }
+
     @Override
     public void addFrameListener(Consumer<MavlinkFrame> listener) {
         transport.addFrameListener(listener);

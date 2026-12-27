@@ -3,6 +3,7 @@ package io.aerofleet.sim.comm;
 import io.aerofleet.mavlink.MavlinkFrame;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.util.function.Consumer;
 
 /**
@@ -32,6 +33,20 @@ public interface MavlinkTransport extends AutoCloseable {
      * @throws IOException 发送失败（如套接字已关闭）
      */
     void send(MavlinkFrame frame) throws IOException;
+
+    /**
+     * 发送一个完整 MAVLink 帧到指定地址。
+     * <p>
+     * 支持逐目的地发送的传输（UDP）应只发往 {@code destination}；广播型传输（LoRa）
+     * 可沿用 {@link #send(MavlinkFrame)} 的广播语义。默认实现委托到无目的地址版本，
+     * 让已有实现保持向后兼容。
+     *
+     * @param frame       待发送帧
+     * @param destination 目标地址；null 时等同 {@link #send(MavlinkFrame)}
+     */
+    default void send(MavlinkFrame frame, InetSocketAddress destination) throws IOException {
+        send(frame);
+    }
 
     /**
      * 注册帧监听器：收到完整 MAVLink 帧时回调。
