@@ -1,5 +1,20 @@
 # NexusSky 变更日志
 
+## [Unreleased] — docs(capacity): 备份恢复等体量演练（21.6 GiB / 97.2M 行，实测 dump 7.2 min + restore 38.6 min）
+
+2026-12-27 在专用 PG 15.20 容器里按生产当前完整索引集（V18 + V42 + V51）灌 9 场 × 1080 万行
+（97,200,000 行 / 21.58 GiB），`pg_dump -Fc -Z6` 429.2 s → 1.57 GiB → `pg_restore` 2315.5 s，
+恢复后 22 GiB，两库 `count/min/max/sum(id)` 完全一致。
+
+- **dump 线性、restore 非线性**：dump 约 19.9 s/GiB（与 2.25 GB 档的 20.5 s/GiB 一致）；restore 约
+  107 s/GiB，而 2.25 GB 档为 37 s/GiB（约 2.9× 恶化）——单线程 `pg_restore` 加索引重建（默认
+  `maintenance_work_mem=64 MB` 外部排序）随体积变差，**不能再用小样本外推生产 RTO**。
+- `docs/capacity-planning.md` §6 拆成 6.1（2.25 GB）/ 6.2（21.6 GiB 档），补每 GiB 系数表、非线性警告、
+  磁盘峰值（约 46 GB）与 Docker vhdx 不自动收缩的清理说明；可优化方向（`pg_restore -j N`、
+  调大 `maintenance_work_mem`、恢复后 `CREATE INDEX CONCURRENTLY`）标注为**未实测**。
+- `docs/rollback-runbook.md` §5、§8 汇总表与演练记录补 21.6 GiB 一行，仍明确「合成库机制值，非生产 RTO」。
+- 计数：CHANGELOG 小节数 384→385；纯文档改动，测试计数不变。
+
 ## [Unreleased] — fix(release): 发布链三处机械断点（verify-ci 等待窗口 / compose 镜像仓库前缀 / release notes 提取）
 
 2026-12-27 交叉核实外部评审（WorkBuddy 12-27 补齐版报告）时逐条证实：发布工作流 `release.yml` 自
@@ -4789,7 +4804,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-27 共有 384 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-28 共有 385 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5281,7 +5296,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 384 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 385 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

@@ -169,7 +169,7 @@ kubectl -n nexussky rollout restart deploy/nexussky-cloud-backend
 
 | 手段 | 适用 | 前提 | 实测 RTO |
 |---|---|---|---|
-| 备份全量恢复 | 大面积写坏、误删表 | 有可用的近期备份 | **待演练** |
+| 备份全量恢复 | 大面积写坏、误删表 | 有可用的近期备份 | 合成 2.25 GB：83.3 s + dump 46.2 s；**合成 21.6 GiB：恢复 38.6 min + dump 7.2 min**（详见 `docs/capacity-planning.md` §6）；生产体量待复测 |
 | 定点修正 SQL | 已知范围的错误写入 | 能定位到行（时间/ID 区间） | **待演练** |
 | 从副本重放 | 有 binlog/WAL 归档 | 具备 PITR 能力 | 本仓**未配置** |
 
@@ -178,7 +178,10 @@ kubectl -n nexussky rollout restart deploy/nexussky-cloud-backend
 但 `database.builtin.enabled` 默认 `false`，生产外部 PG 的备份仍由该层平台负责；
 Compose 需 cron 调 `scripts/backup/pg-backup.sh`（示例 `RETENTION_DAYS=7`）。
 `docs/deployment-guide.md` 的 RPO≈24h / RTO<1h 是**目标口径，不是实测承诺**；
-因此上表后两列的“待演练”仍是**真实缺口**——演练完成前，任何“RTO 5 分钟”的说法都是编的。
+2026-12-27 已在合成库（21.6 GiB / 97,200,000 行，生产完整索引集）走通 backup → restore → 校验闭环：
+`pg_dump -Fc -Z6` 7.2 min、`pg_restore` 38.6 min（未调优默认 PG 配置，约 107 s/GiB；2.25 GB 档为 37 s/GiB，**非线性**）。
+这只是等体量合成库的机制实测，**不是生产硬件/生产数据的 RTO**——生产体量仍需按真实库复测，
+演练完成前任何"RTO 5 分钟"的说法都是编的。
 
 ---
 
@@ -239,10 +242,10 @@ kubectl -n nexussky exec "$POD" -- \
 | §7 ③ `flyway_schema_history` 查询 | ✅ 已实测（2026-11-22） | app 镜像内无 `psql`，改从 host PG 容器执行同一条 SQL：`docker exec opsmesh-p0a3-pg psql -U aerofleet -d aerofleet_prod -c "select version, description, success from flyway_schema_history order by installed_rank desc limit 3;"` → 返回 `37 / emergency plan / t`、`36 / delivery task phase / t`、`35 / sequence counter / t` |
 | Helm revision 回滚 | ✅ 已在 kind 演练 | rev1 → rev2 → rollback 回 rev1，见 §8 |
 | 跨 V22 回滚（含前向修复） | ✅ 已在 kind 演练 | 旧镜像缺列失败 → 前向修复后启动成功，见 §8 |
-| 备份恢复 RTO | ⚠️ **生产体量未实测** | 小体量机制演练已通过（71.9K / 3.09s），不能据此承诺生产 RTO |
+| 备份恢复 RTO | ⚠️ **生产体量未实测** | 小体量两次（71.9K / 3.09s；2.25 GB / 83.3s）与**合成 21.6 GiB**（97.2M 行、生产完整索引集：dump 7.2 min、restore 38.6 min、校验一致；约 107 s/GiB，非线性）均已通过，不能据此承诺生产 RTO |
 
 **因此本文件当前状态是「Rollout 灰度/自动回滚、Helm revision 回滚、跨 V22 与备份恢复机制
-已在本地 kind / host PG 实测；生产体量 RTO、真机链路仍未验证」**，不是「所有回滚能力已就绪」。
+已在本地 kind / host PG / 21.6 GiB 合成库实测；生产体量 RTO、真机链路仍未验证」**，不是「所有回滚能力已就绪」。
 不要对外扩大口径。
 
 | 日期 | 场景 | 执行人 | 结果 | 实测耗时 | 备注 |
@@ -257,6 +260,7 @@ kubectl -n nexussky exec "$POD" -- \
 | 2026-11-22 | Helm 回滚到上一 revision | AI agent @ `kind-fs-k4-e2e` | ✅ 通过 | 未精确计时 | release `drill`（ns `nexussky-helm`，资源落在 values 指定的 `nexussky`）：rev1 install（cpu `250m`）→ rev2 upgrade（`--set cloudBackend.resources.requests.cpu=350m`，实测 `350m`）→ `helm rollback drill 1` → rev4 `deployed`，cpu 回 `250m`、镜像 `ghcr.io/levango7/nexussky/cloud-backend:latest`、cloud-backend Pod 1/1 Running。备注：① chart 修了 3 个真实缺陷才装得上（前导 `---` 产生空文档、`secret.yaml` 模板裁剪把注释与 `apiVersion` 粘连、hpa/pdb 条件块后的 `---` 产生空文档）；② 当时 gcs-web 因 chart 只读根文件系统 CrashLoop（entrypoint 的 envsubst 写不了 `/etc/nginx/conf.d/default.conf`），`--wait` 会误把成功 rollback 标 failed，演练用不带 `--wait` 的 rollback 拿到干净 rev4；该缺口随后已修（chart 与 `deploy/k8s/gcs-web.yaml` 均补 `nginx-conf` emptyDir），docker `--read-only` A/B 实测：修复前 `can't create /etc/nginx/conf.d/default.conf`，修复后 envsubst 成功生成配置；重建集群后用 chart 安装 release `verify`，两个 gcs-web Pod 均 **1/1 Running** |
 | 2026-11-22 | 回滚跨 V22（缺列） | AI agent @ `kind-fs-k4-e2e` | ✅ 通过 | 未精确计时 | 从 V22 引入提交 `21b28bc7^` 构建旧版 app 镜像（`nexussky/cloud-backend:pre-v22`，用当前镜像作底座替换旧 jar），部署到已过 V22 的 DB（Flyway 版本 37）：旧镜像 **CrashLoopBackOff**，日志 `SchemaManagementException: Schema-validation: missing column [device_token] in table [devices]`——验证了「跨 V22 应用回滚直接失败」不是纸面推断。再按 §4.1 路径 A 前向修复（`alter table devices add column device_token varchar(255)`）后重建 Pod，旧镜像 **1/1 Running**（`Started CloudBackendApplication`）。演练后已 drop 该列、删 Deployment，当前 app 仍 1/1 |
 | 2026-11-22 | 备份恢复切库 | AI agent @ host PG | ✅ 通过（小体量） | 3.09 s（pg_restore 实测） | `pg_dump -Fc` 71.9K → 新库 `aerofleet_restore_drill` → `pg_restore` → 校验 `flyway_schema_history` 末三条 `37/36/35 success=t` 与原库一致、`app_user` 行数 1 一致。**只是机制演练，不是接近生产体量的 RTO 实测**，不能据此承诺生产 RTO |
+| 2026-12-27 | 备份恢复等体量演练（合成 21.6 GiB） | AI agent @ 专用 PG 15.20 容器 | ✅ 通过 | dump 429.2 s / restore 2315.5 s | 97,200,000 行、9 场 × 1080 万行追加、生产完整索引集（V18+V42+V51）；`pg_dump -Fc -Z6` → 1.57 GiB → `pg_restore` 到新库（22 GiB）→ 两库 `count/min/max/sum(id)` 一致。restore 每 GiB 107 s vs 2.25 GB 档 37 s（非线性，未调优默认配置）。容器/镜像已清理。**合成库机制值，非生产硬件 RTO**；详见 `docs/capacity-planning.md` §6 |
 
 演练完成的判据：上表填了真实数字，且 §7 三步的**实际输出**贴进了 PR 或工单。
 §7 ③ 尚未执行，因此**不能对外说成"全部回滚能力已就绪"**。
