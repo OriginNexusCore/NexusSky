@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.rid;
 
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.rid.model.BasicIdData;
 import io.aerofleet.cloud.rid.model.LocationData;
 import io.aerofleet.cloud.rid.model.OperatorIdData;
@@ -7,8 +8,10 @@ import io.aerofleet.cloud.rid.model.RidComplianceState;
 import io.aerofleet.cloud.rid.model.RidSnapshot;
 import io.aerofleet.cloud.rid.model.SelfIdData;
 import io.aerofleet.cloud.rid.model.SystemData;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -44,12 +47,24 @@ public class RidStateManager {
     private final RidConfig config;
 
     /**
-     * 构造 RID 状态管理器。
+     * 设备注册表：读面按可见性过滤（口径-6）。单测可传 {@code null}——全局域不受影响，
+     * 租户域下没有注册表就一律不可见（fail-closed）。
+     */
+    private final DeviceRegistry registry;
+
+    /**
+     * 构造 RID 状态管理器（不带注册表：只有全局域能读到快照，租户域读面为空）。
      *
      * @param config RID 配置
      */
     public RidStateManager(RidConfig config) {
+        this(config, null);
+    }
+
+    @Autowired
+    public RidStateManager(RidConfig config, DeviceRegistry registry) {
         this.config = config;
+        this.registry = registry;
     }
 
     /**
@@ -230,12 +245,21 @@ public class RidStateManager {
     }
 
     /**
-     * 查询全部无人机的 RID 快照列表。
+     * 查询调用者可见无人机的 RID 快照列表（口径-6，2026-12-27 二轮 H7）。
+     * <p>
+     * 此前是全量：{@code GET /api/v1/rid/status} 在 2026-12-23 D4 被收紧为「仅 ADMIN」，
+     * 但 ADMIN 是<b>角色</b>不是租户域——租户自己的 ADMIN 照样读到全量。这里按可见性过滤，
+     * {@code /api/v1/uspace/net-rid}（同经此取数）一并收口；全局域不变。
      *
      * @return RID 快照列表（按 sysid 升序排列）
      */
     public List<RidSnapshot> getAll() {
-        List<RidSnapshot> list = new ArrayList<>(snapshotMap.values());
+        List<RidSnapshot> list = new ArrayList<>();
+        for (RidSnapshot snapshot : snapshotMap.values()) {
+            if (TenantVisibilityGuard.isVisible(registry, snapshot.sysid())) {
+                list.add(snapshot);
+            }
+        }
         list.sort((a, b) -> Integer.compare(a.sysid(), b.sysid()));
         return list;
     }

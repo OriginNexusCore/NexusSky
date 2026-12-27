@@ -505,6 +505,13 @@ public class AlarmController {
                 testEvent.getEventType(), AlarmEvent.Severity.CRITICAL, testEvent.getDescription(),
                 testEvent.getLat(), testEvent.getLon(), testEvent.getAlt(),
                 testEvent.getTimestampMs(), false);
+        // 规则只作用于自己租户域的事件（口径-7）：模拟事件按「规则归属租户会碰到的事件」构造——
+        // 有归属的规则把事件归属设成规则归属（全局管理员代测租户的规则时才匹配得上）；
+        // 未归属规则不预设，由 store 落调用者租户（全局管理员则为未归属）。
+        Integer ruleTenant = engine.ruleTenantId(id);
+        if (ruleTenant != null) {
+            criticalEvent.setTenantId(ruleTenant);
+        }
 
         AlarmLinkageEngine.ProcessResult result = engine.processEvent(criticalEvent);
         Map<String, Object> resp = new LinkedHashMap<>();

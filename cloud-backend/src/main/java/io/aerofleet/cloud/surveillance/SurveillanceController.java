@@ -184,6 +184,11 @@ public class SurveillanceController {
         if (channels < 1 || channels > 255) {
             return badRequest("channels must be in [1, 255]");
         }
+        // 构造器要求 username 非空；此前入口不校验，缺 username 的请求会以未捕获的
+        // IllegalArgumentException 变成 500（2026-12-27 二轮链级用例实测）
+        if (username.isBlank()) {
+            return badRequest("username is required");
+        }
 
         SurveillanceDevice device = new SurveillanceDevice(id, name, vendor, ip, port,
                 username, password);

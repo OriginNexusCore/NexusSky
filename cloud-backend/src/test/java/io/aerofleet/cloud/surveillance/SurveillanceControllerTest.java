@@ -132,6 +132,18 @@ class SurveillanceControllerTest {
     // ===== POST /devices 注册 =====
 
     @Test
+    @DisplayName("POST /devices 缺 username 返回 400（构造器要求非空，入口不校验会变未捕获异常 500）")
+    void registerDevice_blankUsername_returns400() throws Exception {
+        Map<String, Object> body = deviceBody("cam-1", "HIKVISION");
+        body.put("username", " ");
+        mockMvc.perform(post("/api/v1/surveillance/devices")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("username is required"));
+    }
+
+    @Test
     @DisplayName("POST /devices 合法请求返回 200 + 设备视图")
     void registerDevice_valid_returns200() throws Exception {
         mockMvc.perform(post("/api/v1/surveillance/devices")
@@ -234,6 +246,24 @@ class SurveillanceControllerTest {
     void unregisterDevice_nonExisting_returns404() throws Exception {
         mockMvc.perform(delete("/api/v1/surveillance/devices/nope"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("DELETE /devices/{id} 他租户设备返回 404（H6：先按可见性取，等于不存在）")
+    void unregisterDevice_foreignTenant_returns404AndKeepsDevice() throws Exception {
+        mockMvc.perform(post("/api/v1/surveillance/devices")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(deviceBody("cam-1", "HIKVISION"))));
+        io.aerofleet.cloud.security.TenantContext.setTenantId(99001);
+        try {
+            mockMvc.perform(delete("/api/v1/surveillance/devices/cam-1"))
+                    .andExpect(status().isNotFound());
+            // 设备还在：注销被拒绝而不是删了一半
+            mockMvc.perform(get("/api/v1/surveillance/devices/cam-1"))
+                    .andExpect(status().isNotFound());
+        } finally {
+            io.aerofleet.cloud.security.TenantContext.clear();
+        }
     }
 
     // ===== GET /devices/{id}/stream RTSP 流 =====

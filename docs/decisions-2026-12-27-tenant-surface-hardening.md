@@ -169,3 +169,94 @@
 - 门禁：`check-repo-hygiene` / `check-doc-counts` / `check-test-count-docs` / `check-positioning-facts` /
   `check-empty-catch` / `check-destructive-migration` / `check-release-config` / `check-claimed-endpoint-count` /
   `check-doc-endpoints` / `check-doc-config-keys` / `check-frontend-endpoints` / `check-api-field-contract` 等全过。
+
+## 7. 二轮（2026-12-27，外部评审交叉核实后的全量清点与立项 H5–H8）
+
+### 7.1 为什么要二轮
+
+一轮的 5 路审计与本文 §1–§4 由同一个模型完成，存在**同源盲区**：WorkBuddy 12-26/12-27 两版报告
+（`F:\Agent\workbuddy-ai\…\deliverables\gstack\project-health-nexussky-2026-12-26.md` / `…-12-27.md`）
+独立点出 `InspectionController`，顺着它对 87 个控制器做机械化清点（每个端点过同一张四问清单：
+按 id 寻址的资源 / 请求体里的设备引用 / 机队级列表 / 后台线程下发），发现一轮的缺口是三类结构性问题，
+不是「7 处」的量级。两版报告的其余事实类声明逐条核实属实，非安全项另见 PR #474。
+
+### 7.2 新增口径（在一轮「设备可见」口径之上）
+
+| 编号 | 口径 | 一句话 |
+|---|---|---|
+| 口径-3 | **未归属资源** | 资源 `tenantId == null`（全局管理员创建 / 历史数据）仅全局域可见可操作——与「未归属设备仅全局可见」同口径。唯一入口 `TenantContext.canAccess(resourceTenantId)` |
+| 口径-4 | **创建/绑定时的设备归属** | 请求体里引用的无人机必须对调用者可见，否则 404 且不落任何状态。设备引用字段**以 `Sysid`/`Sysids` 结尾**，由 `SysidVisibilityBodyAdvice` 自动校验；不符合命名的设备列表（如 `FormationCreateRequest.members`）在服务创建入口显式校验 |
+| 口径-5 | **设备锚定资源** | 未单独记租户、但绑定了具体无人机的资源（巡检 / 喷洒 / 表演任务）：对其**全部**无人机可见才可见 |
+| 口径-6 | **机队级列表** | 租户域响应里不得出现其不可见设备的 sysid。由链级不变量测试**机械清点**全部无路径参数的 GET 端点；对象是外来/未知无人机的「态势感知类」端点登记豁免并写明理由 |
+| 口径-7 | **事件与后台副作用** | 一个租户的计划 / 触发器引发的暂停 / 恢复 / 紧急响应只作用于同租户域的计划与事件；`owner == null`（全局管理员启动 / 隐式创建 / 历史行）对全体生效——事件对象上「没写租户」不等于默认放行，发布方必须显式传 |
+
+**契约**：不可见与他租户资源一律 404（与不存在同响应）；新增的拒绝/过滤只影响「租户域调用者引用了
+不可见设备或资源」的请求——全局管理员、单租户私有化部署、现有测试均不变。
+
+### 7.3 本批立项
+
+| # | 项 | 落点 |
+|---|---|---|
+| **H5** | 创建/绑定时的设备归属（口径-4） | advice 键集扩 `targetSysid` / `leaderSysid` / `assignedSysid` / `droneSysids`；`FormationService.create` 显式校验 `members` 与 `leaderSysid`；新增反射门禁 `SysidBodyFieldCoverageTest`：请求体里以 Sysid 结尾的字段必须在键集内或端点显式豁免；请求体里**不**以 Sysid 结尾的整数列表字段必须登记（新增即红） |
+| **H6** | 按 id 的资源控制（口径-3/5） | 巡检任务（`InspectionTaskService.getTask` 单一卡点，覆盖读/启动/中止/进度/报告）；喷洒任务 `task`/`control`；表演任务（落 `tenant_id`、列表过滤、按 id 校验）；调度任务改为口径-3（未归属仅全局）并给 start/complete/fail/retry 补归属校验；监控设备注销 `unregister` 走租户过滤；告警联动规则落租户（管理面按租户过滤，执行面不变） |
+| **H7** | 机队级读泄露（口径-6） | 新增链级不变量测试 `TenantReadLeakInventoryTest`：以租户身份调用全部无路径参数 GET，扫描响应里的他租户 sysid；泄露端点逐个显式过滤；豁免清单写理由并钉住 |
+| **H8** | 编排 / 报警链作用域（口径-7，实施 H5–H7 时顺藤发现） | 紧急事件显式带租户；`TriggerManager` 的暂停 / 恢复 / 紧急响应按同租户域作用；`emergency/orch` 访问检查收紧为口径-3；新建计划的触发器目标计划可见性校验 + 落租户戳；显式 `droneIds` 过检；报警联动规则执行面 / 日志按租户过滤、跨租户 id 改 404 |
+
+### 7.4 核实后判定「不用改」的疑似缺口（避免重复立项）
+
+- **机巢绑定无人机**：`DockService.validateDroneBinding` 已校验飞机归属（PR3b-1），注册与 OSD 更新绑定都走它。
+- **用户/租户/API Key 管理**：守卫的 null 检查在调用者一侧，目标是未归属（全局）账号时 `equals(null)` 为 false 照样 404，是严的。
+- **mapping / delivery / formation / geofence / webhook / 监控设备读**：已是口径-3 的严写法。
+- **`GET /regulator/status`、ai 决策、twin 状态、edge 任务、丢失告警**：已按设备可见性过滤。
+- **`NO_ACCESS` 令牌**：`getEffectiveTenantId()` 返回哨兵值而非 null，各处 `tenantId == null → 全部` 分支不会被它触发（一轮 H1 不会因此被绕过）。
+
+### 7.5 登记为边界（本批不做，写进 `security-design.md` §4.5）
+
+- **city-twin 标注 / 态势历史**：标注是「指挥中心共享图层」还是「租户私有标注」属产品口径，定下来再做归属。
+- **离线报警缓存（`/offline-alarm/*`）**：按「边缘设备单租户」设计；多租户下需给缓存事件落租户并在 flush 时按事件租户入库，另批。
+- **scenario 模板的增删改**：当前 OBSERVER 即可改，属 RBAC 口径而非租户口径；收紧会改变现有调用方行为，另批。
+- **仅元数据意义的 sysid 字段**：`CellTower` 切换的 `toSysid`（消息参数）、LoRa 回传的 `relayDroneSysid`（中继机）、空地协同 `ptz-track` 的 `sourceSysid`（来源机）——不指向被控设备，不纳入 advice 键集。
+- **后台线程**：调度线程没有租户上下文（= 全局域），`DroneCommandService` 的检查在那些线程上不生效；本批通过「资源创建时只能引用本租户设备」从源头保证，不在调度线程里补上下文。
+
+### 7.6 H8：编排 / 报警链的作用域（口径-7）
+
+实施 H5–H7 时顺藤发现的缺口：事件对象与监听器之间**没有租户概念**——任何租户的紧急事件会暂停全体计划，
+任何租户的规则可以覆盖同 id 的他租户规则。按口径-7 收口：
+
+| 触点 | 改动 |
+|---|---|
+| 事件对象 | `EmergencyStartEvent` / `EmergencyEndEvent` 显式带 `tenantId`，发布方传入（构造器不再隐式读线程本地）；MAVLink 完成回调线程上带的是**计划的**租户，不是调用者的 |
+| `TriggerManager` | `onEmergencyStart` / `onEmergencyEnd` 跳过越域计划；`executeAction` 对 PAUSE / RESUME 的目标计划做 `canActOn`（越域 → warn + 不执行）；legacy 触发器（自身无 `tenantId`）回退取其 owner 计划的租户 |
+| `EmergencyOrchService` | `checkTenantAccess` 从「查不到租户记录就放行」收紧为 `TenantContext.canAccess(planTenant(planId))`（口径-3：未归属计划仅全局域）；`planTenant()` 带快照缓存 |
+| `OrchestrationPlanService.createPlan` | 触发器指向他租户计划（RESUME / PAUSE 的 `targetPlanId`）→ 404「计划不存在」，与不存在同响应；保存时给触发器落 `tenantId` 戳，新触发器自此不再依赖回退 |
+| `EmergencyOrchController` | `start` / `startScenario` 请求体里**显式给出**的 `droneIds` 逐架过可见性（404 文案与拦截器一致）。校验放 Web 入口而非服务层——`start()` 另有报警桥 / `EmergencyAdapter` / replan 三个内部调用方；预设默认 `1..N` 是系统占位号不在此校验（该边界有测试钉住），越域影响面由口径-7 兜住 |
+| `AlarmLinkageEngine` | 规则执行按 `ruleAppliesTo(rule, eventTenant)` 过滤（owner=null 全局规则对全体生效，否则须同租户）；`LinkageLog` 记执行规则的租户、`getLinkageLogs` 按租户过滤；跨租户 id 的 `addRule` 从「静默覆盖他租户规则」改为 404；`testRule` 回放用规则自己的租户而不是调用者的 |
+
+**遗留（本批不做，待产品拍板）**：intra-tenant 紧急语义（紧急结束的自动恢复与文档表述的差异、重叠紧急事件、
+被触发器暂停的计划标的 EMERGENCY 标签）；调度任务跨租户返回 200+false（vs 改 404）的契约。
+
+### 7.7 H7：机队级读泄露的收口与遗留（口径-6）
+
+**修掉的泄露**（清单测试先实测证有、再修，三处同一 `TenantVisibilityGuard.isVisible` 过滤；无注册表时租户域
+fail-closed、全局域不变）：
+
+| 端点 / 存取面 | 落点 |
+|---|---|
+| 健康评分与告警 | `HealthMonitorService.getFleetScores` / `getWarnings`（告警从过滤后的机队分里挑） |
+| RID 状态 | `RidStateManager.getAll`——`GET /rid/status` 与 `/uspace/net-rid` 同经此取数。2026-12-23 D4 的「仅 ADMIN」是**角色**不是租户域：租户自己的 ADMIN 照样读到全量，角色收紧 ≠ 租户隔离 |
+| 锁定列表 | `DroneLockService.getLockedDrones` / `getAllLockStates` |
+
+**机械门禁 `TenantReadLeakInventoryTest`**：向运行中的 `RequestMappingHandlerMapping` 枚举本上下文实际
+映射的全部无路径变量 GET，以租户 A 身份逐个调用，扫响应里指向 B 租户飞机的痕迹（整数 / 字符串两种形态）；
+OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInterceptor` 的 100 次/分钟限流；429 单独计为
+问题（限流不是没泄露的理由）；每角色最少实际命中 60 个端点，防映射空转的假绿。新端点默认进清单，豁免只能
+登记写理由。
+
+**已知盲区（清单「通过」≠ 这些端点没泄露）**：条件装配关闭的控制器不在映射里；测试上下文没有 MAVLink
+上报，遥测派生的每机状态存储是空的——种子只种进健康与 RID；锁定因 `lock()` 会真发指令等 ACK 无法当
+种子，由服务级单测钉住。
+
+**另立项（PR-D）**：上述遥测派生存储按端点逐个核验、可播种处播种实测（需要 MAVLink 写面驱动），同一
+`visible()` 模式过滤。清单：Mesh 拓扑、卫星链路（链路状态 / 过顶计划 / 路由决策）、应急通信、通信质量 /
+切换建议 / 失联名单、离线报警缓存、空地协同态势、台账（drone-status / link-quality / env*）、维护预测与
+计划、video-fusion feeds、celltower 切换。§7.4 已核过过滤的端点不重复立项。

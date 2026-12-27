@@ -1,9 +1,11 @@
 package io.aerofleet.cloud.alarm;
 
+import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.autodispatch.AutoDispatchService;
 import io.aerofleet.cloud.autodispatch.DispatchResult;
 import io.aerofleet.cloud.autodispatch.VoiceIntercomService;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.mavlink.messages.AlarmAckMsg;
 import io.aerofleet.mavlink.messages.AlarmTriggerMsg;
 import org.slf4j.Logger;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,6 +54,8 @@ public class AlarmLinkageEngine {
 
     /** 规则存储：ruleId → rule，线程安全。 */
     private final ConcurrentHashMap<String, AlarmLinkageRule> rules = new ConcurrentHashMap<>();
+    /** ruleId → 创建者租户（口径-3：未归属仅全局可管理）。与 rules 同生命周期，纯内存、重启即空。 */
+    private final ConcurrentHashMap<String, Integer> ruleTenants = new ConcurrentHashMap<>();
     /** 报警事件存储。 */
     private final AlarmEventStore eventStore;
     /** 报警→应急编排桥接。 */
@@ -93,45 +98,98 @@ public class AlarmLinkageEngine {
     /**
      * 添加联动规则。
      * <p>
-     * 若规则 ID 已存在，覆盖旧规则。
+     * 若规则 ID 已存在且调用者可管理它，覆盖旧规则（更新）；归属不变。
+     * <b>不可管理的既有规则不得被覆盖</b>：规则 id 由客户端指定，此前这里无条件 {@code put}——
+     * 租户 B 拿着 A 的规则 id 调「创建」就能改掉 A 的规则内容（归属仍是 A，B 事后连看都看不到）。
+     * 对不可管理的 id 按「不存在」拒绝（404），与 {@link #getRule} / {@link #removeRule} 同一口径。
      *
      * @param rule 联动规则
+     * @throws NotFoundException 同 id 规则已存在且不属于当前租户域
      */
     public void addRule(AlarmLinkageRule rule) {
+        if (rules.containsKey(rule.getId()) && !canManage(rule.getId())) {
+            log.warn("拒绝覆盖不可管理的联动规则: id={}", rule.getId());
+            throw new NotFoundException("rule not found: " + rule.getId());
+        }
         rules.put(rule.getId(), rule);
+        // H6（2026-12-27 二轮口径-3）：登记创建者租户。putIfAbsent——同 id 覆盖（更新）不改变归属：
+        // 租户管理员改自己的规则不会把它「过户」，全局管理员替人维护时也保留原归属。
+        // 全局域创建的规则不登记（ConcurrentHashMap 不收 null 值）：映射缺失即「未归属」，仅全局可管理。
+        Integer owner = TenantContext.getWritableTenantId();
+        if (owner != null) {
+            ruleTenants.putIfAbsent(rule.getId(), owner);
+        }
         log.info("alarm linkage rule added: id={} name={} enabled={}",
                 rule.getId(), rule.getName(), rule.isEnabled());
     }
 
     /**
-     * 移除联动规则。
+     * 移除联动规则。对调用者不可管理的规则按「不存在」处理（返回 null）。
      *
      * @param ruleId 规则 ID
-     * @return 被移除的规则，不存在返回 null
+     * @return 被移除的规则，不存在或不可管理返回 null
      */
     public AlarmLinkageRule removeRule(String ruleId) {
+        if (!canManage(ruleId)) {
+            return null;
+        }
         AlarmLinkageRule removed = rules.remove(ruleId);
         if (removed != null) {
+            ruleTenants.remove(ruleId);
             log.info("alarm linkage rule removed: id={}", ruleId);
         }
         return removed;
     }
 
     /**
-     * 按 ID 获取规则。
+     * 按 ID 获取规则（管理面；不可管理的规则与不存在同一响应）。
      *
      * @param ruleId 规则 ID
-     * @return 规则，不存在返回 null
+     * @return 规则，不存在或不可管理返回 null
      */
     public AlarmLinkageRule getRule(String ruleId) {
-        return rules.get(ruleId);
+        return canManage(ruleId) ? rules.get(ruleId) : null;
     }
 
     /**
-     * 获取全部规则（不可变快照）。
+     * 获取当前调用者可管理的全部规则（不可变快照）。
+     * <p>
+     * 只作用于**管理面**（列表 / 更新 / 删除 / 试触发）。执行面 {@link #processEvent} 走
+     * {@link #getActiveRules()}，不受租户过滤——全局管理员建的规则仍对全部租户的事件生效。
      */
     public List<AlarmLinkageRule> getAllRules() {
-        return Collections.unmodifiableList(new ArrayList<>(rules.values()));
+        List<AlarmLinkageRule> visible = new ArrayList<>();
+        for (AlarmLinkageRule rule : rules.values()) {
+            if (canManage(rule.getId())) {
+                visible.add(rule);
+            }
+        }
+        return Collections.unmodifiableList(visible);
+    }
+
+    /**
+     * 调用者能否管理该规则（口径-3）：全局域全可；租户域仅本租户创建的规则；
+     * 未归属（全局管理员创建 / 历史规则，引擎为纯内存、重启即空）仅全局域可管理。
+     * 此前规则没有归属——任何租户的 OPERATOR 都能列出（含出警目标坐标）、改写、删除别家的联动规则。
+     */
+    private boolean canManage(String ruleId) {
+        return TenantContext.canAccess(ruleTenants.get(ruleId));
+    }
+
+    /** 规则的归属租户；调用者不可管理或规则不存在时返回 null（管理面试触发用：模拟事件按规则归属构造）。 */
+    public Integer ruleTenantId(String ruleId) {
+        return canManage(ruleId) ? ruleTenants.get(ruleId) : null;
+    }
+
+    /**
+     * 规则是否作用于该事件（口径-7，2026-12-27 二轮 H8）：未归属规则（全局管理员建）对全部事件生效；
+     * 租户建的规则只对该租户的事件生效；未归属事件（无请求上下文的内部路径）只受全局规则影响。
+     * 此前全部租户的规则都对每个事件求值——租户 B 建一条「匹配 A 的设备号 → AUTO_DISPATCH /
+     * VOICE_BROADCAST」的规则，A 每次报警都会按 B 的配置动作。
+     */
+    private boolean ruleAppliesTo(AlarmLinkageRule rule, Integer eventTenant) {
+        Integer owner = ruleTenants.get(rule.getId());
+        return owner == null || owner.equals(eventTenant);
     }
 
     /**
@@ -166,13 +224,19 @@ public class AlarmLinkageEngine {
                 event.getSourceDeviceId());
         publishAlarmTrigger(event);
 
-        // 2. 遍历启用规则，匹配并执行动作
+        // 2. 遍历启用规则，匹配并执行动作。
+        // 口径-7：规则只作用于自己租户域的事件（ruleAppliesTo）。事件归属由上一步 store 落下
+        // （报告方租户；无请求上下文的内部路径则未归属）。
+        Integer eventTenant = event.getTenantId();
         List<ActionExecution> executions = new ArrayList<>();
+        // 执行过的规则的归属：日志要自带归属，不能等规则被删后再回头查映射
+        Map<String, Integer> executedOwners = new HashMap<>();
         List<AlarmLinkageRule> snapshot = new ArrayList<>(rules.values());
         for (AlarmLinkageRule rule : snapshot) {
-            if (!rule.matches(event)) {
+            if (!ruleAppliesTo(rule, eventTenant) || !rule.matches(event)) {
                 continue;
             }
+            executedOwners.put(rule.getId(), ruleTenants.get(rule.getId()));
             ActionExecution exec = executeAction(event, rule);
             executions.add(exec);
         }
@@ -187,7 +251,7 @@ public class AlarmLinkageEngine {
                 LinkageLog logEntry = new LinkageLog(
                         event.getId(), exec.getRuleId(), exec.getActionType(),
                         exec.getStatus(), exec.getPlanId(), exec.getError(),
-                        System.currentTimeMillis());
+                        System.currentTimeMillis(), executedOwners.get(exec.getRuleId()));
                 linkageLogs.addFirst(logEntry);
             }
             // 驱逐超容量日志
@@ -364,7 +428,13 @@ public class AlarmLinkageEngine {
      * @return 联动日志列表（不可变快照）
      */
     public List<LinkageLog> getLinkageLogs(int limit) {
-        List<LinkageLog> snapshot = new ArrayList<>(linkageLogs);
+        List<LinkageLog> snapshot = new ArrayList<>();
+        for (LinkageLog logEntry : linkageLogs) {
+            // 管理面读日志：按日志自带的归属过滤（规则被删 / 被别人重建后，旧记录仍归原租户可见）
+            if (TenantContext.canAccess(logEntry.getTenantId())) {
+                snapshot.add(logEntry);
+            }
+        }
         if (limit > 0 && snapshot.size() > limit) {
             return Collections.unmodifiableList(snapshot.subList(0, limit));
         }
@@ -563,9 +633,18 @@ public class AlarmLinkageEngine {
         private final String error;
         /** 日志记录时间戳（毫秒）。 */
         private final long timestampMs;
+        /** 执行时规则的归属租户；null = 未归属（全局域创建的规则留下的记录，仅全局可见）。 */
+        private final Integer tenantId;
 
+        /** 不带归属的日志（等价于「未归属」，仅全局可见）；保留给既有调用方。 */
         public LinkageLog(String eventId, String ruleId, String actionType,
                           String status, long planId, String error, long timestampMs) {
+            this(eventId, ruleId, actionType, status, planId, error, timestampMs, null);
+        }
+
+        public LinkageLog(String eventId, String ruleId, String actionType,
+                          String status, long planId, String error, long timestampMs,
+                          Integer tenantId) {
             this.eventId = eventId;
             this.ruleId = ruleId;
             this.actionType = actionType;
@@ -573,6 +652,7 @@ public class AlarmLinkageEngine {
             this.planId = planId;
             this.error = error;
             this.timestampMs = timestampMs;
+            this.tenantId = tenantId;
         }
 
         public String getEventId() {
@@ -601,6 +681,10 @@ public class AlarmLinkageEngine {
 
         public long getTimestampMs() {
             return timestampMs;
+        }
+
+        public Integer getTenantId() {
+            return tenantId;
         }
     }
 }

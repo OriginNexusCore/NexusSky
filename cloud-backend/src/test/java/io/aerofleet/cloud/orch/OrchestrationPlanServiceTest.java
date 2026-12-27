@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.orch;
 
+import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.orch.entity.ConditionTriggerEntity;
 import io.aerofleet.cloud.orch.entity.OrchestrationPlanEntity;
 import io.aerofleet.cloud.orch.entity.TaskStepEntity;
@@ -16,9 +17,11 @@ import io.aerofleet.cloud.orch.event.StepFailEvent;
 import io.aerofleet.cloud.orch.repository.ConditionTriggerRepository;
 import io.aerofleet.cloud.orch.repository.OrchestrationPlanRepository;
 import io.aerofleet.cloud.orch.repository.TaskStepRepository;
+import io.aerofleet.cloud.security.TenantContext;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -92,6 +95,12 @@ class OrchestrationPlanServiceTest {
         planIdGenerator = new AtomicLong(1L);
     }
 
+    /** 触发器目标归属的用例会设租户上下文，不能漏给后面的用例。 */
+    @AfterEach
+    void clearTenant() {
+        TenantContext.clear();
+    }
+
     // ==================== createPlan ====================
 
     @Test
@@ -138,6 +147,111 @@ class OrchestrationPlanServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.createPlan("plan", null,
                         Collections.singletonList(buildStep("s1", null, "[]", null)), null));
+    }
+
+    // ==================== createPlan：触发器目标的归属（口径-3，2026-12-27 二轮 H8） ====================
+
+    /** 一个「到点恢复 targetPlanId」的定时触发器——触发器动作里唯一会改别人计划状态的形态。 */
+    private ConditionTriggerEntity resumeTriggerTargeting(Long targetPlanId) {
+        ConditionTriggerEntity trigger = new ConditionTriggerEntity();
+        trigger.setTriggerId("trig-1");
+        trigger.setType(TriggerType.TIMER);
+        trigger.setAction(TriggerAction.RESUME_PLAN);
+        trigger.setCondition("{\"triggerTime\":1}");
+        trigger.setTargetPlanId(targetPlanId);
+        return trigger;
+    }
+
+    @Test
+    @DisplayName("createPlan：触发器目标属于他租户 ⇒ 按「计划不存在」拒绝，且不落任何一行")
+    void createPlanRejectsForeignTriggerTarget() {
+        TenantContext.setTenantId(7);
+        OrchestrationPlanEntity foreign = buildPlan(55L, PlanStatus.PAUSED, "[1]");
+        foreign.setTenantId(8);
+        when(planRepository.findById(55L)).thenReturn(Optional.of(foreign));
+
+        // Act
+        NotFoundException ex = assertThrows(NotFoundException.class,
+                () -> service.createPlan("plan", Arrays.asList(1),
+                        Collections.singletonList(buildStep("s1", null, "[]", null)),
+                        Collections.singletonList(resumeTriggerTargeting(55L))));
+
+        // Assert：不用 403 暴露「这个 ID 属于别人」
+        assertEquals("计划不存在：55", ex.getMessage());
+        verify(planRepository, never()).save(any());
+        verify(triggerRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createPlan：触发器目标未归属 ⇒ 租户不可引用（仅全局可）")
+    void createPlanRejectsUnownedTriggerTargetForTenants() {
+        TenantContext.setTenantId(7);
+        when(planRepository.findById(56L))
+                .thenReturn(Optional.of(buildPlan(56L, PlanStatus.PAUSED, "[1]"))); // tenantId = null
+
+        assertThrows(NotFoundException.class,
+                () -> service.createPlan("plan", Arrays.asList(1),
+                        Collections.singletonList(buildStep("s1", null, "[]", null)),
+                        Collections.singletonList(resumeTriggerTargeting(56L))));
+        verify(planRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createPlan：触发器目标不存在 ⇒ 拒绝（此前静默接受，到点才空转）")
+    void createPlanRejectsMissingTriggerTarget() {
+        when(planRepository.findById(58L)).thenReturn(Optional.empty());
+
+        assertThrows(NotFoundException.class,
+                () -> service.createPlan("plan", Arrays.asList(1),
+                        Collections.singletonList(buildStep("s1", null, "[]", null)),
+                        Collections.singletonList(resumeTriggerTargeting(58L))));
+        verify(planRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createPlan：目标是本租户的计划 ⇒ 照常创建，触发器归属随计划落库")
+    void createPlanAcceptsOwnTriggerTargetAndStampsTenant() {
+        TenantContext.setTenantId(7);
+        OrchestrationPlanEntity own = buildPlan(57L, PlanStatus.PAUSED, "[1]");
+        own.setTenantId(7);
+        when(planRepository.findById(57L)).thenReturn(Optional.of(own));
+        when(planRepository.save(any(OrchestrationPlanEntity.class))).thenAnswer(inv -> {
+            OrchestrationPlanEntity p = inv.getArgument(0);
+            p.setPlanId(1L);
+            return p;
+        });
+        when(stepRepository.save(any(TaskStepEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(triggerRepository.save(any(ConditionTriggerEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Long planId = service.createPlan("plan", Arrays.asList(1),
+                Collections.singletonList(buildStep("s1", null, "[]", null)),
+                Collections.singletonList(resumeTriggerTargeting(57L)));
+
+        assertEquals(1L, planId);
+        ArgumentCaptor<ConditionTriggerEntity> captor = ArgumentCaptor.forClass(ConditionTriggerEntity.class);
+        verify(triggerRepository).save(captor.capture());
+        // TriggerManager 执行动作时拿这个归属与目标计划比对
+        assertEquals(7, captor.getValue().getTenantId());
+        assertEquals(1L, captor.getValue().getPlanId());
+    }
+
+    @Test
+    @DisplayName("createPlan：全局域可引用任意租户的计划作为触发器目标")
+    void createPlanGlobalScopeMayTargetAnyPlan() {
+        OrchestrationPlanEntity foreign = buildPlan(59L, PlanStatus.PAUSED, "[1]");
+        foreign.setTenantId(8);
+        when(planRepository.findById(59L)).thenReturn(Optional.of(foreign));
+        when(planRepository.save(any(OrchestrationPlanEntity.class))).thenAnswer(inv -> {
+            OrchestrationPlanEntity p = inv.getArgument(0);
+            p.setPlanId(1L);
+            return p;
+        });
+        when(stepRepository.save(any(TaskStepEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(triggerRepository.save(any(ConditionTriggerEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertNotNull(service.createPlan("plan", Arrays.asList(1),
+                Collections.singletonList(buildStep("s1", null, "[]", null)),
+                Collections.singletonList(resumeTriggerTargeting(59L))));
     }
 
     @Test

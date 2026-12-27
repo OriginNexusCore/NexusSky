@@ -24,6 +24,7 @@ import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.List;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -66,6 +67,8 @@ class TenantSurfaceChainTest {
     /** A 的设备（OWNED）与 B 的设备（FOREIGN）；MAVLink sysid 合法范围 1..255。 */
     private static final int OWNED = 241;
     private static final int FOREIGN = 242;
+    /** A 的第二架机：编队（成员 ≥ 2）与表演任务（机数须等于队形定义）用。 */
+    private static final int OWNED2 = 240;
 
     @Autowired
     private MockMvc mvc;
@@ -93,6 +96,8 @@ class TenantSurfaceChainTest {
         globalAdmin = bearer(Role.ADMIN, null);
         registry.registerIfAbsent(OWNED);
         registry.assignTenant(OWNED, TENANT_A);
+        registry.registerIfAbsent(OWNED2);
+        registry.assignTenant(OWNED2, TENANT_A);
         registry.registerIfAbsent(FOREIGN);
         registry.assignTenant(FOREIGN, TENANT_B);
     }
@@ -407,6 +412,346 @@ class TenantSurfaceChainTest {
                                 + ",\"endTime\":" + (System.currentTimeMillis() + 60_000)
                                 + ",\"radius\":10}"))
                 .andExpect(status().isNotFound());
+    }
+
+    // ==================== 二轮 H5：创建 / 绑定时的设备归属（口径-4） ====================
+
+    private static String formationBody(String leader, int... members) {
+        StringBuilder sb = new StringBuilder("{\"members\":[");
+        for (int i = 0; i < members.length; i++) {
+            sb.append(i > 0 ? "," : "").append(members[i]);
+        }
+        sb.append("],\"shape\":\"LINE\",\"spacing\":10,\"heading\":90,\"refLat\":39.9,\"refLon\":116.3,\"refAlt\":100");
+        if (leader != null) {
+            sb.append(",\"leaderSysid\":").append(leader);
+        }
+        return sb.append('}').toString();
+    }
+
+    @Test
+    @DisplayName("H5 编队创建：members 含他租户飞机 404；leaderSysid 指向他租户飞机 404；全是本租户飞机 200")
+    void formationMembersAreTenantScoped() throws Exception {
+        // members 不以 Sysid 命名，按名拦截的 advice 认不出——靠 FormationService.create 的显式 requireVisible
+        mvc.perform(post("/api/v1/formation").header("Authorization", bearerA)
+                        .contentType("application/json").content(formationBody(null, OWNED, FOREIGN)))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/formation").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content(formationBody(String.valueOf(FOREIGN), OWNED, OWNED2)))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(post("/api/v1/formation").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content(formationBody(String.valueOf(OWNED), OWNED, OWNED2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.formationId").isNumber());
+    }
+
+    private static String showTaskBody(String formationId, int... drones) {
+        StringBuilder sb = new StringBuilder("{\"name\":\"chain-show-task\",\"formationId\":\"")
+                .append(formationId).append("\",\"droneSysids\":[");
+        for (int i = 0; i < drones.length; i++) {
+            sb.append(i > 0 ? "," : "").append(drones[i]);
+        }
+        return sb.append("],\"durationSec\":60,\"altitudeM\":50,\"centerLat\":39.9,\"centerLon\":116.3}")
+                .toString();
+    }
+
+    private static String sprayBody(int sysid) {
+        return "{\"targetSysid\":" + sysid + ",\"waypoints\":[[39.90,116.30],[39.91,116.31]],"
+                + "\"targetRate\":1,\"capacityMl\":100,\"sprayWidth\":2}";
+    }
+
+    @Test
+    @DisplayName("H5 表演任务：droneSysids 含他租户飞机 404；喷洒任务：targetSysid 他租户 404、本租户 200")
+    void showAndSprayDeviceReferencesAreTenantScoped() throws Exception {
+        MvcResult formation = mvc.perform(post("/api/v1/show/formations").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content("{\"name\":\"chain-show\",\"type\":\"LINE\",\"droneCount\":2,\"spacingM\":10}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String formationId = JsonPath.read(formation.getResponse().getContentAsString(), "$.id");
+
+        mvc.perform(post("/api/v1/show/tasks").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content(showTaskBody(formationId, OWNED, FOREIGN)))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/show/tasks").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content(showTaskBody(formationId, OWNED, OWNED2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").isString());
+
+        mvc.perform(post("/api/v1/spray").header("Authorization", bearerA)
+                        .contentType("application/json").content(sprayBody(FOREIGN)))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/spray").header("Authorization", bearerA)
+                        .contentType("application/json").content(sprayBody(OWNED)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.taskId").isNumber());
+    }
+
+    // ==================== 二轮 H8：编排 / 应急 / 报警联动的作用域（口径-7） ====================
+
+    private static String emergencyBody(int... drones) {
+        StringBuilder sb = new StringBuilder(
+                "{\"scenarioType\":3,\"centerLat\":399000000,\"centerLon\":1163000000,\"radius\":5000,\"droneIds\":[");
+        for (int i = 0; i < drones.length; i++) {
+            sb.append(i > 0 ? "," : "").append(drones[i]);
+        }
+        return sb.append("]}").toString();
+    }
+
+    private static long jsonNumber(MvcResult result, String path) throws Exception {
+        return ((Number) JsonPath.read(result.getResponse().getContentAsString(), path)).longValue();
+    }
+
+    @Test
+    @DisplayName("H8 应急编排：显式给出他租户机号 404；本租户机号 200；他租户按 id 读 / 中止 404；全局管理员不受限")
+    void emergencyOrchDroneIdsAreTenantScoped() throws Exception {
+        mvc.perform(post("/api/v1/emergency/orch/start").header("Authorization", bearerA)
+                        .contentType("application/json").content(emergencyBody(FOREIGN)))
+                .andExpect(status().isNotFound());
+
+        MvcResult started = mvc.perform(post("/api/v1/emergency/orch/start").header("Authorization", bearerA)
+                        .contentType("application/json").content(emergencyBody(OWNED)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long planId = jsonNumber(started, "$.planId");
+
+        mvc.perform(get("/api/v1/emergency/orch/" + planId).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/emergency/orch/" + planId + "/abort").header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/emergency/orch/" + planId).header("Authorization", bearerA))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/v1/emergency/orch/start").header("Authorization", globalAdmin)
+                        .contentType("application/json").content(emergencyBody(FOREIGN, OWNED)))
+                .andExpect(status().isOk());
+    }
+
+    private static String orchPlanBody(int poolDrone, String trigger) {
+        return "{\"name\":\"chain-plan\",\"resourcePool\":[" + poolDrone + "],"
+                + "\"steps\":[{\"stepId\":\"s1\",\"module\":\"SHOW\",\"action\":\"CREATE_TASK\"}]"
+                + (trigger == null ? "" : ",\"triggers\":[" + trigger + "]") + "}";
+    }
+
+    /** 「到点恢复 targetPlanId」的定时触发器——触发器动作里唯一会改别人计划状态的形态。 */
+    private static String resumeTrigger(long targetPlanId) {
+        return "{\"triggerId\":\"t1\",\"type\":\"TIMER\",\"condition\":\"{\\\"triggerTime\\\":1}\","
+                + "\"action\":\"RESUME_PLAN\",\"targetPlanId\":" + targetPlanId + "}";
+    }
+
+    @Test
+    @DisplayName("H8 编排计划触发器：目标是他租户的计划 404；目标不存在 404；目标是本租户计划 200")
+    void orchestrationTriggerTargetIsTenantScoped() throws Exception {
+        MvcResult foreignPlan = mvc.perform(post("/api/v1/orch/plans").header("Authorization", bearerB)
+                        .contentType("application/json").content(orchPlanBody(FOREIGN, null)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long bPlan = jsonNumber(foreignPlan, "$.planId");
+        MvcResult ownPlan = mvc.perform(post("/api/v1/orch/plans").header("Authorization", bearerA)
+                        .contentType("application/json").content(orchPlanBody(OWNED, null)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long aPlan = jsonNumber(ownPlan, "$.planId");
+
+        mvc.perform(post("/api/v1/orch/plans").header("Authorization", bearerA)
+                        .contentType("application/json").content(orchPlanBody(OWNED, resumeTrigger(bPlan))))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/orch/plans").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content(orchPlanBody(OWNED, resumeTrigger(Long.MAX_VALUE))))
+                .andExpect(status().isNotFound());
+        // B 的计划不会因 A 的「创建」而多出任何东西：A 仍看不到它
+        mvc.perform(get("/api/v1/orch/plans/" + bPlan).header("Authorization", bearerA))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(post("/api/v1/orch/plans").header("Authorization", bearerA)
+                        .contentType("application/json").content(orchPlanBody(OWNED, resumeTrigger(aPlan))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("H8 报警联动规则：他租户看不到 / 改不了 / 删不了 / 试不了；拿别人 id 创建 404；他租户规则不对本租户事件生效")
+    void alarmRulesAreTenantScoped() throws Exception {
+        String suffix = Long.toString(System.nanoTime() % 1_000_000_000L);
+        String ruleA = "chain-rule-a-" + suffix;
+        String ruleB = "chain-rule-b-" + suffix;
+        mvc.perform(post("/api/v1/alarms/rules").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content("{\"id\":\"" + ruleA + "\",\"name\":\"a\",\"enabled\":true,"
+                                + "\"matchEventType\":\"FIRE\",\"matchSeverity\":\"INFO\",\"matchDeviceIds\":[],"
+                                + "\"actionType\":\"NOTIFY_ONLY\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ruleId").value(ruleA));
+        mvc.perform(post("/api/v1/alarms/rules").header("Authorization", bearerB)
+                        .contentType("application/json")
+                        .content("{\"id\":\"" + ruleB + "\",\"name\":\"b\",\"enabled\":true,"
+                                + "\"matchEventType\":\"FIRE\",\"matchSeverity\":\"INFO\",\"matchDeviceIds\":[],"
+                                + "\"actionType\":\"RECORD_VIDEO\"}"))
+                .andExpect(status().isOk());
+
+        // B 对 A 的规则：更新 / 删除 / 试触发一律按不存在
+        mvc.perform(put("/api/v1/alarms/rules/" + ruleA).header("Authorization", bearerB)
+                        .contentType("application/json")
+                        .content("{\"name\":\"hijack\",\"matchEventType\":\"DOOR\",\"actionType\":\"DEPLOY_DRONE\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/v1/alarms/rules/" + ruleA).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/alarms/rules/" + ruleA + "/test").header("Authorization", bearerB)
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isNotFound());
+        // B 拿 A 的 id 调「创建」：此前是无条件覆盖
+        mvc.perform(post("/api/v1/alarms/rules").header("Authorization", bearerB)
+                        .contentType("application/json")
+                        .content("{\"id\":\"" + ruleA + "\",\"name\":\"hijack\",\"matchEventType\":\"DOOR\","
+                                + "\"matchSeverity\":\"INFO\",\"matchDeviceIds\":[],\"actionType\":\"DEPLOY_DRONE\"}"))
+                .andExpect(status().isNotFound());
+
+        // 列表各见各的；A 的规则动作没被改掉
+        mvc.perform(get("/api/v1/alarms/rules").header("Authorization", bearerA))
+                .andExpect(jsonPath("$.items[?(@.id=='" + ruleA + "' && @.actionType=='NOTIFY_ONLY')]").isNotEmpty())
+                .andExpect(jsonPath("$.items[?(@.id=='" + ruleB + "')]").isEmpty());
+        mvc.perform(get("/api/v1/alarms/rules").header("Authorization", bearerB))
+                .andExpect(jsonPath("$.items[?(@.id=='" + ruleA + "')]").isEmpty())
+                .andExpect(jsonPath("$.items[?(@.id=='" + ruleB + "')]").isNotEmpty());
+
+        // 执行面：A 的报警只触发 A 的规则——B 的规则（同为 FIRE）不因 A 的事件执行
+        mvc.perform(post("/api/v1/alarms/events").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content("{\"id\":\"chain-alarm-" + suffix + "\",\"sourceDeviceId\":\"cam-a\","
+                                + "\"sourceDeviceName\":\"cam\",\"eventType\":\"FIRE\",\"severity\":\"CRITICAL\","
+                                + "\"description\":\"chain\",\"lat\":39.9,\"lon\":116.3,\"alt\":0,"
+                                + "\"timestampMs\":" + System.currentTimeMillis() + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.executions[?(@.ruleId=='" + ruleA + "')]").isNotEmpty())
+                .andExpect(jsonPath("$.executions[?(@.ruleId=='" + ruleB + "')]").isEmpty());
+
+        // 联动日志同样各见各的
+        mvc.perform(get("/api/v1/alarms/linkage-logs").header("Authorization", bearerA))
+                .andExpect(jsonPath("$.items[?(@.ruleId=='" + ruleA + "')]").isNotEmpty())
+                .andExpect(jsonPath("$.items[?(@.ruleId=='" + ruleB + "')]").isEmpty());
+        mvc.perform(get("/api/v1/alarms/linkage-logs").header("Authorization", bearerB))
+                .andExpect(jsonPath("$.items[?(@.ruleId=='" + ruleA + "')]").isEmpty());
+    }
+
+    // ==================== 二轮 H6：按 id 的资源控制 ====================
+
+    @Test
+    @DisplayName("H6 巡检任务：列表过滤；他租户 get / start / abort / progress / report 按不存在 404；本租户 200")
+    void inspectionTasksAreTenantScoped() throws Exception {
+        MvcResult created = mvc.perform(post("/api/v1/inspection/tasks").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content("{\"templateId\":\"preset-power-line\",\"sysid\":" + OWNED
+                                + ",\"startLat\":39.9,\"startLon\":116.3,"
+                                + "\"area\":{\"type\":\"circle\",\"centerLat\":39.9,\"centerLon\":116.3,\"radiusM\":50}}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String id = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mvc.perform(get("/api/v1/inspection/tasks").header("Authorization", bearerB))
+                .andExpect(jsonPath("$[?(@.id=='" + id + "')]").isEmpty());
+        mvc.perform(get("/api/v1/inspection/tasks/" + id).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/inspection/tasks/" + id + "/start").header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/inspection/tasks/" + id + "/abort").header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/inspection/tasks/" + id + "/progress").header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/inspection/reports/" + id).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(get("/api/v1/inspection/tasks/" + id).header("Authorization", bearerA))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/inspection/tasks").header("Authorization", bearerA))
+                .andExpect(jsonPath("$[?(@.id=='" + id + "')]").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("H6 喷洒任务：他租户按 id 读 / 控制 404；本租户 200")
+    void sprayTasksAreTenantScoped() throws Exception {
+        MvcResult created = mvc.perform(post("/api/v1/spray").header("Authorization", bearerA)
+                        .contentType("application/json").content(sprayBody(OWNED)))
+                .andExpect(status().isOk())
+                .andReturn();
+        int id = (int) jsonNumber(created, "$.taskId");
+
+        mvc.perform(get("/api/v1/spray/" + id).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/spray/" + id + "/control").header("Authorization", bearerB)
+                        .contentType("application/json").content("{\"action\":\"PAUSE\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/spray/" + id).header("Authorization", bearerA))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("H6 表演任务：列表过滤；他租户 get / start / abort / actions 404；本租户 200")
+    void showTasksAreTenantScoped() throws Exception {
+        MvcResult formation = mvc.perform(post("/api/v1/show/formations").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content("{\"name\":\"chain-show-byid\",\"type\":\"LINE\",\"droneCount\":2,\"spacingM\":10}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String formationId = JsonPath.read(formation.getResponse().getContentAsString(), "$.id");
+        MvcResult created = mvc.perform(post("/api/v1/show/tasks").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content(showTaskBody(formationId, OWNED, OWNED2)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String id = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mvc.perform(get("/api/v1/show/tasks").header("Authorization", bearerB))
+                .andExpect(jsonPath("$..[?(@.id=='" + id + "')]").isEmpty());
+        mvc.perform(get("/api/v1/show/tasks/" + id).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/show/tasks/" + id + "/start").header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/show/tasks/" + id + "/abort").header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/show/tasks/" + id + "/actions").header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(get("/api/v1/show/tasks/" + id).header("Authorization", bearerA))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("H6 安防设备：他租户 get / 注销 / 置状态 / PTZ 404 且列表不见；本租户 200")
+    void surveillanceDevicesAreTenantScoped() throws Exception {
+        String camId = "chain-cam-" + (System.nanoTime() % 1_000_000_000L);
+        String registerBody = "{\"id\":\"" + camId + "\",\"name\":\"cam\",\"vendor\":\"HIKVISION\","
+                + "\"ip\":\"127.0.0.1\",\"port\":1,\"channels\":1,\"username\":\"admin\",\"password\":\"x\"}";
+        // 顺带钉住：缺 username 是 400 而不是 500（构造器硬性要求，入口此前不校验）
+        mvc.perform(post("/api/v1/surveillance/devices").header("Authorization", bearerA)
+                        .contentType("application/json")
+                        .content("{\"id\":\"" + camId + "-nouser\",\"vendor\":\"HIKVISION\",\"ip\":\"127.0.0.1\"}"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(post("/api/v1/surveillance/devices").header("Authorization", bearerA)
+                        .contentType("application/json").content(registerBody))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/surveillance/devices/" + camId).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/v1/surveillance/devices/" + camId).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/surveillance/devices/" + camId + "/status").header("Authorization", bearerB)
+                        .contentType("application/json").content("{\"status\":\"OFFLINE\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/surveillance/devices/" + camId + "/ptz").header("Authorization", bearerB)
+                        .contentType("application/json").content("{\"action\":\"STOP\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/surveillance/devices").header("Authorization", bearerB))
+                .andExpect(jsonPath("$.devices[?(@.id=='" + camId + "')]").isEmpty());
+
+        mvc.perform(get("/api/v1/surveillance/devices/" + camId).header("Authorization", bearerA))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/surveillance/devices/" + camId).header("Authorization", bearerA))
+                .andExpect(status().isOk());
     }
 
     /** 通过服务私有入口注入一条归属指定租户的活跃出警记录（不触发真实电机指令）。 */

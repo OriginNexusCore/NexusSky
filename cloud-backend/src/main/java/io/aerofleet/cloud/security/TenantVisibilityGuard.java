@@ -34,6 +34,19 @@ public class TenantVisibilityGuard {
 
     /** 当前租户域是否能看到该设备 sysid。 */
     public boolean isVisible(int sysid) {
+        return isVisible(registry, sysid);
+    }
+
+    /** 不可见（含不存在）统一 404；文案与 SysidVisibilityInterceptor 一致。 */
+    public void requireVisible(int sysid) {
+        requireVisible(registry, sysid);
+    }
+
+    /**
+     * 口径的本体（静态）：已经持有 {@link DeviceRegistry} 的服务直接调用，
+     * 不必为了这一处判定再注入守卫实例——判定逻辑仍然只在这一个类里。
+     */
+    public static boolean isVisible(DeviceRegistry registry, int sysid) {
         Integer bound = ApiKeyContext.getSysid();
         if (bound != null && bound != sysid) {
             return false;
@@ -47,9 +60,9 @@ public class TenantVisibilityGuard {
         return registry != null && registry.get(sysid) != null;
     }
 
-    /** 不可见（含不存在）统一 404；文案与 SysidVisibilityInterceptor 一致。 */
-    public void requireVisible(int sysid) {
-        if (!isVisible(sysid)) {
+    /** {@link #requireVisible(int)} 的静态形态，语义相同。 */
+    public static void requireVisible(DeviceRegistry registry, int sysid) {
+        if (!isVisible(registry, sysid)) {
             throw new NotFoundException("sysid " + sysid + " unknown or not visible");
         }
     }

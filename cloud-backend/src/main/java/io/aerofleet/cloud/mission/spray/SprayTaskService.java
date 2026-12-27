@@ -136,6 +136,14 @@ public class SprayTaskService {
 
     /** 查询喷洒任务（FR-15）。 */
     public SprayTask task(int id) {
+        SprayTask task = loadTask(id);
+        // 口径-3（2026-12-27 二轮 H6）：与 tasksByTenant() 同一个归属判定——此前按 id 读取完全没有租户校验，
+        // 他租户任务（航线 / 面积 / 目标机）可按 id 枚举读出；对外与「不存在」同一响应。
+        return task != null && tenantVisible(task) ? task : null;
+    }
+
+    /** 内存优先，未命中回落 Repository。只负责加载，不做可见性判定（task / control 复用）。 */
+    private SprayTask loadTask(int id) {
         SprayTask task = tasks.get(id);
         if (task != null) {
             return task;
@@ -148,13 +156,33 @@ public class SprayTaskService {
                     SprayTaskEntity entity = opt.get();
                     task = entity.toTask();
                     tasks.put(id, task);
-                    return task;
                 }
             } catch (Exception e) {
                 log.warn("Failed to load spray task {} from repository: {}", id, e.getMessage());
             }
         }
-        return null;
+        return task;
+    }
+
+    /**
+     * 归属判定（列表与按 id 共用）：全局域全见；否则以 Repository 行的 tenantId 为准，
+     * 未归属 / 他租户 / 查不到一律不可见；纯内存模式（无 Repository）没有归属信息，沿用原列表语义。
+     */
+    private boolean tenantVisible(SprayTask task) {
+        Integer tenantId = TenantContext.getEffectiveTenantId();
+        if (tenantId == null) {
+            return true;
+        }
+        if (repository == null) {
+            return true;
+        }
+        try {
+            return repository.findById(task.taskId())
+                    .map(entity -> tenantId.equals(entity.getTenantId()))
+                    .orElse(false);
+        } catch (Exception e) {
+            return false; // 降级：Repository 异常时拒绝不确定归属的数据，确保租户隔离
+        }
     }
 
     /**
@@ -168,19 +196,7 @@ public class SprayTaskService {
             return List.copyOf(tasks.values());
         }
         return tasks.values().stream()
-                .filter(t -> {
-                    // 内存中无 tenantId 映射，从 Repository 查
-                    if (repository != null) {
-                        try {
-                            return repository.findById(t.taskId())
-                                    .map(entity -> tenantId.equals(entity.getTenantId()))
-                                    .orElse(false);
-                        } catch (Exception e) {
-                            return false; // 降级：Repository 异常时拒绝不确定归属的数据，确保租户隔离
-                        }
-                    }
-                    return true;
-                })
+                .filter(this::tenantVisible)
                 .toList();
     }
 
@@ -203,24 +219,10 @@ public class SprayTaskService {
         if (action == null) {
             throw new BadRequestException("action is required");
         }
-        SprayTask task = tasks.get(id);
-        if (task == null) {
-            // 尝试从 Repository 加载
-            if (repository != null) {
-                try {
-                    Optional<SprayTaskEntity> opt = repository.findById(id);
-                    if (opt.isPresent()) {
-                        SprayTaskEntity entity = opt.get();
-                        task = entity.toTask();
-                        tasks.put(id, task);
-                    }
-                } catch (Exception e) {
-                    log.warn("Failed to load spray task {} from repository: {}", id, e.getMessage());
-                }
-            }
-            if (task == null) {
-                throw new NotFoundException("spray task " + id + " not found");
-            }
+        SprayTask task = loadTask(id);
+        if (task == null || !tenantVisible(task)) {
+            // 不可见与不存在同一响应（归属判定见 tenantVisible）
+            throw new NotFoundException("spray task " + id + " not found");
         }
         int sysid = task.targetSysid();
         // 校验无人机在线（FR-14 异常场景：目标无人机离线 → 409）

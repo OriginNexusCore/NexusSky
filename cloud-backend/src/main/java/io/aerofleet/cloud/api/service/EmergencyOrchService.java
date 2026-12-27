@@ -181,7 +181,8 @@ public class EmergencyOrchService {
         log.info("emergency plan started: planId={} scenario={} drones={} radius={}m",
                 planId, scenarioName(scenarioType), droneIds.size(), radius);
         pushPlan(planId, plan);
-        eventPublisher.publishEvent(new EmergencyStartEvent(this, planId, droneIds));
+        // 事件带上归属：监听方（TriggerManager）据此把暂停联动收在本租户域内（口径-7）
+        eventPublisher.publishEvent(new EmergencyStartEvent(this, planId, droneIds, tenantId));
         if (engineService != null) {
             engineService.startForPlan(plan, scenarioType, centerLat, centerLon, radius,
                     droneIds, tenantId);
@@ -221,7 +222,7 @@ public class EmergencyOrchService {
         persistPlan(planId, plan);
         log.info("emergency plan aborted: planId={}", planId);
         pushPlan(planId, plan);
-        eventPublisher.publishEvent(new EmergencyEndEvent(this, planId));
+        eventPublisher.publishEvent(new EmergencyEndEvent(this, planId, planTenant(planId)));
         return true;
     }
 
@@ -468,7 +469,7 @@ public class EmergencyOrchService {
                 planId, phase, phaseStatus, coverageRate);
         pushPlan(planId, plan);
         if (phaseStatus == PHASE_STATUS_COMPLETED) { // COMPLETED
-            eventPublisher.publishEvent(new EmergencyEndEvent(this, planId));
+            eventPublisher.publishEvent(new EmergencyEndEvent(this, planId, planTenant(planId)));
         }
     }
 
@@ -579,33 +580,36 @@ public class EmergencyOrchService {
     // =====================================================================
 
     /**
-     * 验证当前请求的租户是否有权访问指定计划。
+     * 验证当前请求的租户是否有权访问指定计划（口径-3：未归属计划仅全局可见）。
      * <p>
-     * 若当前请求未设置租户上下文（全局管理员），或计划的 tenantId 与当前请求的 tenantId 匹配，则允许访问。
-     * 若计划的 tenantId 为 null（历史数据未分配租户），也允许访问。
+     * 全局域（{@link TenantContext#isGlobalScope()}：全局管理员 / 后台线程）放行；
+     * 否则计划的归属租户必须等于当前租户。<b>归属缺失不是授权</b>：映射缺失时先回查
+     * DB（V37 快照里带着 tenantId——直接放行会在内存淘汰 / 重启后变成跨租户读取）；
+     * 回查也没有（历史数据、无请求上下文时由 MAVLink 回调隐式创建的计划）按未归属处理，
+     * 仅全局可见。2026-12-27 之前这里的最后一道是「无租户记录 → 放行」，与 #235 的
+     * {@code GeofenceStore.isZoneForTenant} 同族（二轮 H8 收口）。
      *
      * @param planId 编排计划 ID
      * @return true 若允许访问，false 若拒绝
      */
     private boolean checkTenantAccess(long planId) {
-        Integer currentTenantId = TenantContext.getEffectiveTenantId();
-        if (currentTenantId == null) {
-            return true; // 全局管理员，允许访问所有计划
-        }
-        Integer planTenantId = planTenantMap.get(planId);
-        if (planTenantId == null) {
-            // 映射缺失有两种来源：① 历史数据本就没有租户；② 内存淘汰/重启后缓存为空。
-            // 直接放行会在 ② 下变成跨租户读取漏洞（重启后第一次访问谁的租户都放），
-            // 所以先回查 DB（V37 快照里带着 tenantId）再判。
-            planTenantId = loadPlanTenantId(planId);
-            if (planTenantId != null) {
-                planTenantMap.put(planId, planTenantId);
+        return TenantContext.canAccess(planTenant(planId));
+    }
+
+    /**
+     * 计划的归属租户：内存映射优先，缺失时回查 V37 快照并回填；都没有 = 未归属（null）。
+     * {@link #checkTenantAccess} 与两个应急事件的发布共用这一处，保证「谁能读写这个计划」
+     * 与「它引发的联动作用于谁」看到的是同一个归属。
+     */
+    private Integer planTenant(long planId) {
+        Integer tenantId = planTenantMap.get(planId);
+        if (tenantId == null) {
+            tenantId = loadPlanTenantId(planId);
+            if (tenantId != null) {
+                planTenantMap.put(planId, tenantId);
             }
         }
-        if (planTenantId == null) {
-            return true; // 无租户记录（历史数据）→ 保持旧语义
-        }
-        return currentTenantId.equals(planTenantId);
+        return tenantId;
     }
 
     /** 从 V37 快照读真实租户；仓库缺失（纯单测构造）或查询失败时返回 null。 */

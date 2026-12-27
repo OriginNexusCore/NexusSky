@@ -591,30 +591,37 @@ public class TaskAssignmentService {
         return assignments.get(taskId);
     }
 
-    /** 查询所有分配，自动按当前租户过滤。 */
+    /** 查询所有分配，自动按当前租户过滤（口径-3：未归属任务仅全局可见）。 */
     public Map<String, AssignmentResult> getAllAssignments() {
-        Integer tenantId = TenantContext.getEffectiveTenantId();
-        if (tenantId == null) {
+        if (TenantContext.isGlobalScope()) {
             return Collections.unmodifiableMap(assignments);
         }
         Map<String, AssignmentResult> filtered = new LinkedHashMap<>();
         for (Map.Entry<String, AssignmentResult> entry : assignments.entrySet()) {
-            Integer taskTenant = taskTenantMap.get(entry.getKey());
-            if (taskTenant == null || tenantId.equals(taskTenant)) {
+            if (canOperate(entry.getKey())) {
                 filtered.put(entry.getKey(), entry.getValue());
             }
         }
         return Collections.unmodifiableMap(filtered);
     }
 
+    /**
+     * 调用者能否看到 / 操作该任务（口径-3，2026-12-27 二轮 H6）：全局域全可；租户域仅本租户创建的任务；
+     * 未归属（全局管理员创建 / 映射缺失）仅全局域可操作。
+     * <p>
+     * 此前只有 {@link #cancelTask} 校验归属，且是「归属缺失即放行」的松写法——全局管理员建的任务
+     * 任何租户都能看到、取消；start / complete / fail / retry 则完全没有校验，他租户的操作员可以把
+     * 别人的任务标成执行中 / 完成 / 失败，并向对方无人机发 TaskStatus 帧。
+     * 不可操作一律按「不存在」处理（返回 false），不泄露存在性。
+     */
+    private boolean canOperate(String taskId) {
+        return TenantContext.canAccess(taskTenantMap.get(taskId));
+    }
+
     /** 取消任务（验证租户归属）。 */
     public synchronized boolean cancelTask(String taskId) {
-        Integer tenantId = TenantContext.getEffectiveTenantId();
-        if (tenantId != null) {
-            Integer taskTenant = taskTenantMap.get(taskId);
-            if (taskTenant != null && !tenantId.equals(taskTenant)) {
-                return false;
-            }
+        if (!canOperate(taskId)) {
+            return false;
         }
         AssignmentResult removed = assignments.remove(taskId);
         if (removed != null) {
@@ -658,6 +665,9 @@ public class TaskAssignmentService {
      * @return true 若任务存在且分配成功
      */
     public synchronized boolean startTask(String taskId) {
+        if (!canOperate(taskId)) {
+            return false;
+        }
         AssignmentResult assignment = assignments.get(taskId);
         if (assignment == null || !assignment.isSuccess()) {
             return false;
@@ -675,6 +685,9 @@ public class TaskAssignmentService {
      * @return true 若任务存在且分配成功
      */
     public synchronized boolean completeTask(String taskId) {
+        if (!canOperate(taskId)) {
+            return false;
+        }
         AssignmentResult assignment = assignments.get(taskId);
         if (assignment != null && assignment.isSuccess()) {
             Set<String> activeTasks = droneToTaskIds.get(assignment.getAssignedSysid());
@@ -705,6 +718,9 @@ public class TaskAssignmentService {
      * @return true 若任务存在且分配成功
      */
     public synchronized boolean failTask(String taskId) {
+        if (!canOperate(taskId)) {
+            return false;
+        }
         AssignmentResult assignment = assignments.get(taskId);
         if (assignment != null && assignment.isSuccess()) {
             Set<String> activeTasks = droneToTaskIds.get(assignment.getAssignedSysid());
@@ -737,6 +753,9 @@ public class TaskAssignmentService {
      * @return true 若请求存在且未达上限且重新分配成功
      */
     public synchronized boolean retryTask(String taskId) {
+        if (!canOperate(taskId)) {
+            return false;
+        }
         TaskRequest req = taskRequests.get(taskId);
         if (req == null) {
             log.warn("retryTask {}: no request snapshot (never assigned?)", taskId);

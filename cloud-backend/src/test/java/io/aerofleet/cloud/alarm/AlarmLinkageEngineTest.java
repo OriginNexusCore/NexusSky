@@ -1,6 +1,10 @@
 package io.aerofleet.cloud.alarm;
 
+import io.aerofleet.cloud.alarm.AlarmLinkageEngine.LinkageLog;
+import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
+import io.aerofleet.cloud.security.TenantContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -95,6 +99,12 @@ class AlarmLinkageEngineTest {
 
         bridge = new AlarmToOrchBridge(orchService);
         engine = new AlarmLinkageEngine(store, bridge);
+    }
+
+    /** 租户作用域用例会设租户上下文，不能漏给后面的用例。 */
+    @AfterEach
+    void clearTenant() {
+        TenantContext.clear();
     }
 
     private static AlarmEvent fireEvent(String deviceId) {
@@ -331,5 +341,133 @@ class AlarmLinkageEngineTest {
         // 返回不可变快照，修改不影响引擎内部状态
         assertThatThrownBy(all::clear).isInstanceOf(UnsupportedOperationException.class);
         assertThat(engine.ruleCount()).isEqualTo(2);
+    }
+
+    // ==================== 租户作用域（口径-3 管理面 / 口径-7 执行面，2026-12-27 二轮 H6/H8） ====================
+
+    @Test
+    @DisplayName("他租户的规则不对本租户的事件生效：B 建的规则不会因 A 的报警而执行")
+    void foreignRuleDoesNotFireForOwnEvents() {
+        TenantContext.setTenantId(8);
+        engine.addRule(deployRule("r-b", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+
+        TenantContext.setTenantId(7);
+        AlarmEvent event = fireEvent("cam-7");
+        AlarmLinkageEngine.ProcessResult result = engine.processEvent(event);
+
+        assertThat(event.getTenantId()).as("事件归属由 store 落成报告方租户").isEqualTo(7);
+        assertThat(result.getMatchedCount()).isZero();
+        assertThat(engine.getLinkageLogs(0)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("本租户的规则照常对本租户的事件生效")
+    void ownRuleFiresForOwnEvents() {
+        TenantContext.setTenantId(7);
+        engine.addRule(deployRule("r-7", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+
+        assertThat(engine.processEvent(fireEvent("cam-7")).getMatchedCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("未归属规则（全局管理员建）对全部租户的事件生效")
+    void unownedRuleFiresForEveryTenant() {
+        engine.addRule(deployRule("r-global", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+
+        TenantContext.setTenantId(7);
+        assertThat(engine.processEvent(fireEvent("cam-7")).getMatchedCount()).isEqualTo(1);
+        TenantContext.setTenantId(8);
+        assertThat(engine.processEvent(fireEvent("cam-8")).getMatchedCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("未归属事件（无请求上下文的内部路径）只受未归属规则影响")
+    void unownedEventOnlyHitsUnownedRules() {
+        TenantContext.setTenantId(7);
+        engine.addRule(deployRule("r-7", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+        TenantContext.clear();
+        engine.addRule(deployRule("r-global", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+
+        AlarmEvent event = fireEvent("cam-x");
+        assertThat(engine.processEvent(event).getMatchedCount()).isEqualTo(1);
+        assertThat(engine.getLinkageLogs(0)).singleElement()
+                .extracting(LinkageLog::getRuleId).isEqualTo("r-global");
+    }
+
+    @Test
+    @DisplayName("管理面按归属隔离；拿别人的规则 id 调「创建」⇒ 按不存在拒绝，对方规则原封不动")
+    void ruleManagementAndOverwriteAreTenantScoped() {
+        TenantContext.setTenantId(7);
+        AlarmLinkageRule owned = deployRule("r-shared", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO);
+        engine.addRule(owned);
+
+        TenantContext.setTenantId(8);
+        assertThat(engine.getRule("r-shared")).isNull();
+        assertThat(engine.getAllRules()).isEmpty();
+        assertThat(engine.removeRule("r-shared")).isNull();
+        assertThat(engine.ruleTenantId("r-shared")).isNull();
+
+        AlarmLinkageRule hijack = deployRule("r-shared", AlarmEvent.EventType.INTRUSION,
+                AlarmEvent.Severity.CRITICAL);
+        assertThatThrownBy(() -> engine.addRule(hijack))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("rule not found: r-shared");
+
+        TenantContext.setTenantId(7);
+        assertThat(engine.getRule("r-shared")).as("A 的规则没有被 B 改掉").isSameAs(owned);
+        assertThat(engine.ruleTenantId("r-shared")).isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("未归属规则仅全局可管理：租户看不到也覆盖不了")
+    void unownedRuleIsGlobalOnly() {
+        AlarmLinkageRule global = deployRule("r-global", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO);
+        engine.addRule(global);
+
+        TenantContext.setTenantId(7);
+        assertThat(engine.getRule("r-global")).isNull();
+        assertThatThrownBy(() -> engine.addRule(
+                        deployRule("r-global", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO)))
+                .isInstanceOf(NotFoundException.class);
+
+        TenantContext.clear();
+        assertThat(engine.getRule("r-global")).isSameAs(global);
+    }
+
+    @Test
+    @DisplayName("同 id 覆盖是更新、归属不变；全局管理员替人维护也不过户")
+    void overwriteByOwnerKeepsTenant() {
+        TenantContext.setTenantId(7);
+        engine.addRule(deployRule("r-7", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+        AlarmLinkageRule updated = deployRule("r-7", AlarmEvent.EventType.INTRUSION,
+                AlarmEvent.Severity.INFO);
+        engine.addRule(updated);
+        assertThat(engine.getRule("r-7")).isSameAs(updated);
+
+        TenantContext.clear(); // 全局管理员更新租户 7 的规则
+        AlarmLinkageRule byAdmin = deployRule("r-7", AlarmEvent.EventType.FIRE,
+                AlarmEvent.Severity.CRITICAL);
+        engine.addRule(byAdmin);
+        assertThat(engine.ruleTenantId("r-7")).as("归属仍是 7").isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("联动日志按归属过滤，且规则删除后日志仍归原租户可见")
+    void linkageLogsFollowTheirOwnTenant() {
+        TenantContext.setTenantId(7);
+        engine.addRule(deployRule("r-7", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+        engine.processEvent(fireEvent("cam-7"));
+        TenantContext.setTenantId(8);
+        engine.addRule(deployRule("r-8", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO));
+        engine.processEvent(fireEvent("cam-8"));
+
+        assertThat(engine.getLinkageLogs(0)).extracting(LinkageLog::getRuleId).containsExactly("r-8");
+        TenantContext.setTenantId(7);
+        assertThat(engine.getLinkageLogs(0)).extracting(LinkageLog::getRuleId).containsExactly("r-7");
+
+        engine.removeRule("r-7");
+        assertThat(engine.getLinkageLogs(0))
+                .as("规则删了，它留下的日志还是本租户的")
+                .extracting(LinkageLog::getRuleId).containsExactly("r-7");
     }
 }

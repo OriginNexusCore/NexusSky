@@ -3,6 +3,7 @@ package io.aerofleet.cloud.show;
 import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
+import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,6 +79,9 @@ public class ShowTaskService {
         String taskId = UUID.randomUUID().toString();
         ShowTask task = new ShowTask(taskId, name, formationId,
                 droneSysids, durationSec, altitudeM, centerLat, centerLon);
+        // 口径-3（2026-12-27 二轮 H6）：创建时记租户。表里早就有 tenant_id 列，但此前从未写过、
+        // 也从未按它过滤——任何租户都能按 id 读到、启动、中止别人的表演任务。
+        task.setTenantId(TenantContext.getWritableTenantId());
         repository.save(task);
         log.info("Show task created: id={} name={} formation={} drones={}",
                 taskId, name, formationId, droneSysids.size());
@@ -97,16 +101,26 @@ public class ShowTaskService {
     /** HTTP 列表端点：统一 limit（缺省 200、上限 2000），避免整表读堆。 */
     public List<ShowTask> listTasks(ShowStatus status, Integer limit) {
         Pageable page = PageRequest.of(0, ListLimits.clamp(limit));
+        if (!TenantContext.isGlobalScope()) {
+            // 租户域：按行上的 tenant_id 过滤（口径-3：未归属任务不出现；NO_ACCESS 的哨兵值查不到任何行）
+            return repository.findByTenantId(TenantContext.getEffectiveTenantId()).stream()
+                    .filter(t -> status == null || t.getStatus() == status)
+                    .toList();
+        }
         if (status == null) {
             return repository.findAll(page).getContent();
         }
         return repository.findByStatus(status, page);
     }
 
-    /** 获取任务详情。 */
+    /** 按 id 取任务；对调用者不可见与不存在同一响应（口径-3）。start / abort / actions / music-sync 都经这里。 */
     public ShowTask getTask(String taskId) {
-        return repository.findById(taskId)
+        ShowTask task = repository.findById(taskId)
                 .orElseThrow(() -> new NotFoundException("show task not found: " + taskId));
+        if (!TenantContext.canAccess(task.getTenantId())) {
+            throw new NotFoundException("show task not found: " + taskId);
+        }
+        return task;
     }
 
     /** 启动表演任务：CREATED → DEPLOYING → PERFORMING。 */

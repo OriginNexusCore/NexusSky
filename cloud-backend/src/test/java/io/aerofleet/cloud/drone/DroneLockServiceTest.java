@@ -3,6 +3,7 @@ package io.aerofleet.cloud.drone;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.UdpGateway;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.telemetry.PendingAcks;
 import io.aerofleet.mavlink.enums.MavEnums;
 import org.junit.jupiter.api.DisplayName;
@@ -331,5 +332,35 @@ class DroneLockServiceTest {
                 .isInstanceOf(DroneCommandService.CommandException.class)
                 .hasMessageContaining("locked");
         verifyNoInteractions(gateway);
+    }
+
+    // ------------------------------------------------------------------
+    // 读面可见性（口径-6，2026-12-27 二轮 H7）
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("testLockListsTenantFiltered: 锁定状态列表按调用者可见性过滤——租户只见自己可见设备，全局域全见")
+    void testLockListsTenantFiltered() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1);
+        registry.assignTenant(1, 7);
+        registry.registerIfAbsent(2); // 未归属：仅全局可见
+        registry.registerIfAbsent(3);
+        registry.assignTenant(3, 8);
+        DroneLockService svc = newService(registry);
+        svc.lock(1, "被盗", "admin-7", LockState.Action.DISARM);
+        svc.lock(2, "被盗", "admin", LockState.Action.DISARM);
+        svc.lock(3, "被盗", "admin-8", LockState.Action.DISARM);
+        try {
+            TenantContext.setTenantId(7);
+            assertThat(svc.getAllLockStates()).extracting(LockState::getSysid).containsExactly(1);
+            assertThat(svc.getLockedDrones()).extracting(LockState::getSysid).containsExactly(1);
+            TenantContext.setTenantId(8);
+            assertThat(svc.getLockedDrones()).extracting(LockState::getSysid).containsExactly(3);
+            TenantContext.clear();
+            assertThat(svc.getAllLockStates()).extracting(LockState::getSysid).containsExactly(1, 2, 3);
+        } finally {
+            TenantContext.clear();
+        }
     }
 }
