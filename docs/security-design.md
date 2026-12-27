@@ -437,16 +437,23 @@ SSE 的 `Authorization` 头问题（`EventSource` 带不了自定义头，故 pr
 - **资源 ID 归属（立项 H3）**：`emergency-command`（`EmergencyCommand.tenantId`）、`autodispatch`
   （`DispatchRecord.tenantId` + V53 `dispatch_history.tenant_id`）、`roc/seats`（`Seat.tenantId`）
   按「创建时记租户、不可见与不存在同一响应」隔离；`GET /vision/jobs/{jobId}` 按 `job.sysid`
-  的守卫可见性判定。`emergency/orch` 主路径已有租户校验（`planTenantMap` + DB tenant_id），
-  null-tenant 计划（全局管理员启动 / MAVLink 隐式创建 / 历史行）仍按既定语义放行（见遗留）。
+  的守卫可见性判定。`emergency/orch` 的 `checkTenantAccess` 收紧为口径-3（二轮 H8）：null-tenant 计划
+  （全局管理员启动 / MAVLink 隐式创建 / 历史行）仅全局域可操作，租户域一律 404/拒绝。
 - **仍登记的边界（不隐瞒）**：`TelemetrySnapshotListener` 任意 HEARTBEAT 即注册设备（prod/staging
   有 `deviceWhitelistEnabled=true` 兜底，dev 无上限）；`DeviceProvisioning` 的
   `GET /devices/unassigned` 未按租户过滤、`PUT /devices/{sysid}/tenant` 跨租户 403 而 POST/DELETE
   用 404 掩蔽；geofence breaches 按围栏租户过滤（调度线程对全体无人机生成事件，租户自己围栏的
   越界历史可能带他租户无人机信息）；`POST /alarms/events` 同租户 id 重放仍允许覆盖（跨租户已 409）。
+- **二轮补丁（2026-12-27 H5–H8，详见 `decisions-2026-12-27-tenant-surface-hardening.md` §7）**：
+  请求体设备引用扩到**全部以 `Sysid`/`Sysids` 结尾的字段**（反射门禁 `SysidBodyFieldCoverageTest`
+  挡新增漏网）；巡检 / 喷洒 / 表演 / 调度任务、监控设备、报警联动规则按「未归属仅全局 / 按 id 404」收口；
+  机队级读面（健康、RID、锁定）过滤 + 机械清单测试 `TenantReadLeakInventoryTest`（遥测派生存储
+  [Mesh / 卫星链路 / 通信态势 / 离线报警 等] 仍登记为 PR-D 遗留）；编排 / 报警链的事件与副作用
+  按口径-7 作用域（紧急事件显式带租户、触发器暂停 / 恢复不越域、规则覆盖跨租户 404）。
 - 回归测试：`SysidVisibilityInterceptorTest`（规则 12 例 + 真实 MVC 拦截器链 6 例）、
   `TenantVisibilityGuardTest`、`SysidVisibilityBodyAdviceTest`、`TenantSurfaceChainTest`（链级：
   body/query sysid 404、列表过滤、资源 ID 归属、报警 upsert 409、ApiKey 豁免回归）、
+  `TenantReadLeakInventoryTest`（机队级读面清单）、
   `VisionJobTenantTest`、`TenantFilterTest`（非整数 tenant_id → 缺 tenant 同口径）。
 
 ## 5. 加密方案

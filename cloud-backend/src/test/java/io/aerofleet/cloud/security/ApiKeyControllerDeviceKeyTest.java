@@ -509,6 +509,59 @@ class ApiKeyControllerDeviceKeyTest {
         }
     }
 
+    // --- 列表（listApiKeys，2026-12-27 二轮：覆盖后被存活变异体钉住） ---
+
+    @Test
+    @DisplayName("列表：未认证 / 非 JWT 主体 → 401")
+    void listApiKeys_requiresJwt() {
+        var unauthenticated = controller.listApiKeys();
+        assertThat(unauthenticated.getStatusCode().value()).isEqualTo(401);
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("not-a-jwt", null));
+        var nonJwt = controller.listApiKeys();
+        assertThat(nonJwt.getStatusCode().value()).isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("列表：无仓储 → 503")
+    void listApiKeys_repositoryMissing_returns503() {
+        ApiKeyController bare = new ApiKeyController();
+        assertThat(bare.listApiKeys().getStatusCode().value()).isEqualTo(503);
+    }
+
+    @Test
+    @DisplayName("列表：按用户列自己的 Key（userId 路径），不按租户查全量")
+    void listApiKeys_listsOwnKeysByUser() {
+        loginAs("alice", DEVICE_TENANT, "OPERATOR");
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(
+                new UserEntity(5, "alice", "hash", "OPERATOR", DEVICE_TENANT, true, Instant.now())));
+        when(apiKeyRepository.findByUserId(5))
+                .thenReturn(List.of(existingKey(DEVICE_TENANT, null, null)));
+
+        var response = controller.listApiKeys();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat((List<?>) response.getBody()).hasSize(1);
+        verify(apiKeyRepository).findByUserId(5);
+        verify(apiKeyRepository, never()).findByTenantId(any());
+    }
+
+    @Test
+    @DisplayName("列表：查不到用户时回退按租户查（tenantId 路径）")
+    void listApiKeys_fallsBackToTenant() {
+        loginAs("bob", DEVICE_TENANT, "OPERATOR");
+        when(userRepository.findByUsername("bob")).thenReturn(Optional.empty());
+        when(apiKeyRepository.findByTenantId(DEVICE_TENANT))
+                .thenReturn(List.of(existingKey(DEVICE_TENANT, null, null)));
+
+        var response = controller.listApiKeys();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        verify(apiKeyRepository).findByTenantId(DEVICE_TENANT);
+        verify(apiKeyRepository, never()).findByUserId(any());
+    }
+
     /** 与 ApiKeyFilter/DeviceIngestKeyBootstrapRunner 同口径的 SHA-256 hex（独立复算）。 */
     private static String sha256Hex(String input) {
         try {

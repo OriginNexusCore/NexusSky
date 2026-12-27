@@ -3,8 +3,10 @@ package io.aerofleet.cloud.scheduling;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.mavlink.messages.TaskAssignmentMsg;
 import io.aerofleet.mavlink.messages.TaskStatusMsg;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -744,6 +747,60 @@ class TaskAssignmentServiceTest {
         // 离线无人机能力匹配为 0，GA 应避免分配；断言所有任务分给在线无人机
         assertThat(results).allSatisfy(r ->
                 assertThat(r.getAssignedSysid()).isIn(3, 4));
+    }
+
+    // ==================== 租户作用域（口径-3，2026-12-27 二轮 H6） ====================
+
+    /** 租户作用域用例会设租户上下文，不能漏给后面的用例。 */
+    @AfterEach
+    void clearTenant() {
+        TenantContext.clear();
+    }
+
+    @Test
+    @DisplayName("他租户的任务：start / complete / fail / retry / cancel 一律 false，不向他租户无人机发任何帧")
+    void foreignTaskIsUntouchable() {
+        registry.add(onlineDrone(1, 90), onlineDrone(2, 80));
+        TenantContext.setTenantId(7);
+        assertThat(service.assignTask(new TaskRequest("t-7", "SURVEY", 5, 30.0, 120.0, 100.0)).isSuccess())
+                .isTrue();
+        int assignedSysid = service.getAssignment("t-7").getAssignedSysid();
+        clearInvocations(eventPublisher);
+
+        TenantContext.setTenantId(8);
+        assertThat(service.startTask("t-7")).isFalse();
+        assertThat(service.completeTask("t-7")).isFalse();
+        assertThat(service.failTask("t-7")).isFalse();
+        assertThat(service.retryTask("t-7")).isFalse();
+        assertThat(service.cancelTask("t-7")).isFalse();
+        assertThat(service.getAllAssignments()).as("列表按租户过滤").doesNotContainKey("t-7");
+        verify(eventPublisher, never()).publishEvent(any());
+
+        TenantContext.setTenantId(7);
+        assertThat(service.getAllAssignments()).containsKey("t-7");
+        assertThat(service.getAssignment("t-7"))
+                .as("任务原封不动，仍派给原来那架机")
+                .isNotNull()
+                .extracting(AssignmentResult::getAssignedSysid).isEqualTo(assignedSysid);
+        assertThat(service.startTask("t-7")).as("本租户照常可启动").isTrue();
+        assertThat(service.cancelTask("t-7")).as("本租户照常可取消").isTrue();
+    }
+
+    @Test
+    @DisplayName("未归属任务（全局管理员所建）：租户看不到也动不了；全局域照常")
+    void unownedTaskIsGlobalOnly() {
+        registry.add(onlineDrone(1, 90));
+        assertThat(service.assignTask(new TaskRequest("t-global", "SURVEY", 5, 30.0, 120.0, 100.0)).isSuccess())
+                .isTrue();
+
+        TenantContext.setTenantId(7);
+        assertThat(service.getAllAssignments()).isEmpty();
+        assertThat(service.startTask("t-global")).isFalse();
+        assertThat(service.cancelTask("t-global")).isFalse();
+
+        TenantContext.clear();
+        assertThat(service.getAllAssignments()).containsKey("t-global");
+        assertThat(service.startTask("t-global")).isTrue();
     }
 
     /** 构造在线无人机快照，电量由参数指定。 */

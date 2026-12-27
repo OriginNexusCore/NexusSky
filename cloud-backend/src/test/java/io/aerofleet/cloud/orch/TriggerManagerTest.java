@@ -80,7 +80,7 @@ class TriggerManagerTest {
         when(mockQuery.getResultList()).thenReturn(runningPlans);
 
         // Act: 应急使用 drone 1，与 plan1 有交集
-        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1)));
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1), null));
 
         // Assert: plan1 被暂停，plan2 不受影响
         ArgumentCaptor<PausePlanEvent> captor = ArgumentCaptor.forClass(PausePlanEvent.class);
@@ -103,7 +103,7 @@ class TriggerManagerTest {
         when(mockQuery.getResultList()).thenReturn(Collections.singletonList(plan1));
 
         // Act: 应急使用 drone 1，与 plan1 无交集
-        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1)));
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1), null));
 
         // Assert
         verify(eventPublisher, never()).publishEvent(any(PausePlanEvent.class));
@@ -113,7 +113,7 @@ class TriggerManagerTest {
     @DisplayName("onEmergencyStart 空 droneIds 不操作")
     void onEmergencyStartEmptyDroneIdsDoesNothing() {
         // Act
-        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Collections.emptyList()));
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Collections.emptyList(), null));
 
         // Assert
         verify(entityManager, never()).createQuery(anyString(), any(Class.class));
@@ -135,7 +135,7 @@ class TriggerManagerTest {
         when(mockQuery.getResultList()).thenReturn(Arrays.asList(plan1, plan2, plan3));
 
         // Act: 应急使用 drone 1 和 3，与 plan1(1) 和 plan2(3) 和 plan3(1) 都有交集
-        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1, 3)));
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1, 3), null));
 
         // Assert: plan1、plan2、plan3 都被暂停（3 个 PausePlanEvent）
         verify(eventPublisher, times(3)).publishEvent(any(PausePlanEvent.class));
@@ -159,7 +159,7 @@ class TriggerManagerTest {
         when(mockQuery.getResultList()).thenReturn(Arrays.asList(pausedPlan1, pausedPlan2));
 
         // Act
-        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L));
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, null));
 
         // Assert
         verify(eventPublisher, times(2)).publishEvent(any(ResumePlanEvent.class));
@@ -176,10 +176,155 @@ class TriggerManagerTest {
         when(mockQuery.getResultList()).thenReturn(Collections.emptyList());
 
         // Act
-        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L));
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, null));
 
         // Assert
         verify(eventPublisher, never()).publishEvent(any(ResumePlanEvent.class));
+    }
+
+    // ==================== 联动作用域（口径-7，2026-12-27 二轮 H8） ====================
+
+    @Test
+    @DisplayName("租户 7 的应急只暂停租户 7 的计划——他租户与未归属计划即使资源相交也不动")
+    void emergencyStartIsScopedToItsOwnTenant() {
+        OrchestrationPlanEntity own = tenantPlan(1L, PlanStatus.RUNNING, "[1,2]", 7, null);
+        OrchestrationPlanEntity foreign = tenantPlan(2L, PlanStatus.RUNNING, "[1,3]", 8, null);
+        OrchestrationPlanEntity unowned = tenantPlan(3L, PlanStatus.RUNNING, "[1]", null, null);
+        stubPlansByStatus(PlanStatus.RUNNING, Arrays.asList(own, foreign, unowned));
+
+        // 租户 7 提交了 1 号机（也可以是他提交了别家的机号——入口已拦，这里是第二道）
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1), 7));
+
+        ArgumentCaptor<PausePlanEvent> captor = ArgumentCaptor.forClass(PausePlanEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertEquals(1L, captor.getValue().getPlanId());
+    }
+
+    @Test
+    @DisplayName("全局应急（归属 null）覆盖全部——含他租户与未归属计划，与改动前行为一致")
+    void globalEmergencyStartCoversAllPlans() {
+        stubPlansByStatus(PlanStatus.RUNNING, Arrays.asList(
+                tenantPlan(1L, PlanStatus.RUNNING, "[1,2]", 7, null),
+                tenantPlan(2L, PlanStatus.RUNNING, "[1,3]", 8, null),
+                tenantPlan(3L, PlanStatus.RUNNING, "[1]", null, null)));
+
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1), null));
+
+        verify(eventPublisher, times(3)).publishEvent(any(PausePlanEvent.class));
+    }
+
+    @Test
+    @DisplayName("租户 7 的应急结束只恢复租户 7 的应急暂停计划——他租户因自己应急暂停的不被顺带恢复")
+    void emergencyEndIsScopedToItsOwnTenant() {
+        stubPlansByStatus(PlanStatus.PAUSED, Arrays.asList(
+                tenantPlan(1L, PlanStatus.PAUSED, "[1]", 7, PauseReason.EMERGENCY),
+                tenantPlan(2L, PlanStatus.PAUSED, "[1]", 8, PauseReason.EMERGENCY),
+                tenantPlan(3L, PlanStatus.PAUSED, "[1]", null, PauseReason.EMERGENCY),
+                tenantPlan(4L, PlanStatus.PAUSED, "[1]", 7, PauseReason.MANUAL)));
+
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, 7));
+
+        ArgumentCaptor<ResumePlanEvent> captor = ArgumentCaptor.forClass(ResumePlanEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertEquals(1L, captor.getValue().getPlanId());
+    }
+
+    @Test
+    @DisplayName("全局应急结束恢复全部租户的应急暂停计划（手动暂停的仍不动）")
+    void globalEmergencyEndCoversAllPlans() {
+        stubPlansByStatus(PlanStatus.PAUSED, Arrays.asList(
+                tenantPlan(1L, PlanStatus.PAUSED, "[1]", 7, PauseReason.EMERGENCY),
+                tenantPlan(2L, PlanStatus.PAUSED, "[1]", 8, PauseReason.EMERGENCY),
+                tenantPlan(3L, PlanStatus.PAUSED, "[1]", null, PauseReason.EMERGENCY),
+                tenantPlan(4L, PlanStatus.PAUSED, "[1]", 7, PauseReason.MANUAL)));
+
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, null));
+
+        verify(eventPublisher, times(3)).publishEvent(any(ResumePlanEvent.class));
+    }
+
+    @Test
+    @DisplayName("租户 7 的触发器对租户 8 的目标计划不发暂停事件")
+    void triggerCannotPauseForeignPlan() {
+        ConditionTriggerEntity trigger = buildTrigger("trig-1", TriggerType.STEP_COMPLETE,
+                TriggerAction.PAUSE_PLAN, null);
+        trigger.setTenantId(7);
+        trigger.setTargetPlanId(99L);
+        stubStepCompleteTriggers(trigger);
+        when(entityManager.find(OrchestrationPlanEntity.class, 99L))
+                .thenReturn(tenantPlan(99L, PlanStatus.RUNNING, "[]", 8, null));
+
+        triggerManager.onStepComplete(new StepCompleteEvent(this, 1L, "step-1", "task-001"));
+
+        verify(eventPublisher, never()).publishEvent(any(PausePlanEvent.class));
+    }
+
+    @Test
+    @DisplayName("租户 7 的触发器对租户 8 的目标计划不发恢复事件")
+    void triggerCannotResumeForeignPlan() {
+        ConditionTriggerEntity trigger = buildTrigger("trig-1", TriggerType.STEP_COMPLETE,
+                TriggerAction.RESUME_PLAN, null);
+        trigger.setTenantId(7);
+        trigger.setTargetPlanId(99L);
+        stubStepCompleteTriggers(trigger);
+        when(entityManager.find(OrchestrationPlanEntity.class, 99L))
+                .thenReturn(tenantPlan(99L, PlanStatus.PAUSED, "[]", 8, PauseReason.MANUAL));
+
+        triggerManager.onStepComplete(new StepCompleteEvent(this, 1L, "step-1", "task-001"));
+
+        verify(eventPublisher, never()).publishEvent(any(ResumePlanEvent.class));
+    }
+
+    @Test
+    @DisplayName("校验上线前写入的触发器（自身无归属）回落到所属计划的归属：跨租户目标照样拦")
+    void legacyTriggerFallsBackToOwningPlanTenant() {
+        ConditionTriggerEntity trigger = buildTrigger("trig-1", TriggerType.STEP_COMPLETE,
+                TriggerAction.PAUSE_PLAN, null); // planId = 1，tenantId 未落库
+        trigger.setTargetPlanId(99L);
+        stubStepCompleteTriggers(trigger);
+        when(entityManager.find(OrchestrationPlanEntity.class, 99L))
+                .thenReturn(tenantPlan(99L, PlanStatus.RUNNING, "[]", 8, null));
+        when(entityManager.find(OrchestrationPlanEntity.class, 1L))
+                .thenReturn(tenantPlan(1L, PlanStatus.RUNNING, "[]", 7, null));
+
+        triggerManager.onStepComplete(new StepCompleteEvent(this, 1L, "step-1", "task-001"));
+
+        verify(eventPublisher, never()).publishEvent(any(PausePlanEvent.class));
+    }
+
+    @Test
+    @DisplayName("同租户目标照常动作：触发器归属与目标归属一致时发事件")
+    void triggerActsOnSameTenantPlan() {
+        ConditionTriggerEntity trigger = buildTrigger("trig-1", TriggerType.STEP_COMPLETE,
+                TriggerAction.PAUSE_PLAN, null);
+        trigger.setTenantId(7);
+        trigger.setTargetPlanId(99L);
+        stubStepCompleteTriggers(trigger);
+        when(entityManager.find(OrchestrationPlanEntity.class, 99L))
+                .thenReturn(tenantPlan(99L, PlanStatus.RUNNING, "[]", 7, null));
+
+        triggerManager.onStepComplete(new StepCompleteEvent(this, 1L, "step-1", "task-001"));
+
+        ArgumentCaptor<PausePlanEvent> captor = ArgumentCaptor.forClass(PausePlanEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertEquals(99L, captor.getValue().getPlanId());
+    }
+
+    @Test
+    @DisplayName("全局域的触发器（归属取不到）不受限：可作用于任意租户的计划，与全局应急同口径")
+    void globalTriggerCanActOnAnyPlan() {
+        ConditionTriggerEntity trigger = buildTrigger("trig-1", TriggerType.STEP_COMPLETE,
+                TriggerAction.PAUSE_PLAN, null);
+        trigger.setTargetPlanId(99L);
+        stubStepCompleteTriggers(trigger);
+        when(entityManager.find(OrchestrationPlanEntity.class, 99L))
+                .thenReturn(tenantPlan(99L, PlanStatus.RUNNING, "[]", 8, null));
+        when(entityManager.find(OrchestrationPlanEntity.class, 1L))
+                .thenReturn(tenantPlan(1L, PlanStatus.RUNNING, "[]", null, null)); // 未归属计划
+
+        triggerManager.onStepComplete(new StepCompleteEvent(this, 1L, "step-1", "task-001"));
+
+        verify(eventPublisher).publishEvent(any(PausePlanEvent.class));
     }
 
     // ==================== onStepComplete ====================
@@ -512,6 +657,32 @@ class TriggerManagerTest {
         plan.setResourcePool(resourcePool);
         plan.setCreateTime(System.currentTimeMillis());
         return plan;
+    }
+
+    /** 带归属与暂停原因的计划（作用域用例用）。 */
+    private OrchestrationPlanEntity tenantPlan(Long planId, PlanStatus status, String resourcePool,
+                                               Integer tenantId, PauseReason reason) {
+        OrchestrationPlanEntity plan = buildPlan(planId, status, resourcePool);
+        plan.setTenantId(tenantId);
+        plan.setPauseReason(reason);
+        return plan;
+    }
+
+    private void stubPlansByStatus(PlanStatus status, List<OrchestrationPlanEntity> plans) {
+        TypedQuery<OrchestrationPlanEntity> mockQuery = mock(TypedQuery.class);
+        when(entityManager.createQuery(anyString(), eq(OrchestrationPlanEntity.class)))
+                .thenReturn(mockQuery);
+        when(mockQuery.setParameter("status", status)).thenReturn(mockQuery);
+        when(mockQuery.getResultList()).thenReturn(plans);
+    }
+
+    private void stubStepCompleteTriggers(ConditionTriggerEntity... triggers) {
+        TypedQuery<ConditionTriggerEntity> mockQuery = mock(TypedQuery.class);
+        when(entityManager.createQuery(anyString(), eq(ConditionTriggerEntity.class)))
+                .thenReturn(mockQuery);
+        when(mockQuery.setParameter(eq("planId"), eq(1L))).thenReturn(mockQuery);
+        when(mockQuery.setParameter(eq("type"), eq(TriggerType.STEP_COMPLETE))).thenReturn(mockQuery);
+        when(mockQuery.getResultList()).thenReturn(Arrays.asList(triggers));
     }
 
     private ConditionTriggerEntity buildTrigger(String triggerId, TriggerType type,

@@ -45,11 +45,12 @@ import static org.mockito.Mockito.mock;
 @DisplayName("FormationService 编队归属的租户隔离")
 class FormationTenantIsolationTest {
 
+    private DeviceRegistry registry;
     private FormationService service;
 
     @BeforeEach
     void setUp() {
-        DeviceRegistry registry = new DeviceRegistry();
+        registry = new DeviceRegistry();
         service = new FormationService(new SquadRoleService(registry),
                 mock(DroneCommandService.class),
                 registry,
@@ -71,9 +72,44 @@ class FormationTenantIsolationTest {
                 10.0, 90.0, 39.9, 116.3, 100.0, 1);
     }
 
+    /**
+     * 让 twoPlanes() 的两架机对 {@code tenant} 可见（登记 + 指派）。
+     * 口径-4（2026-12-27 二轮 H5）之后，租户会话只能用自己可见的飞机建编队——
+     * 既有用例里「以租户身份创建」的地方都要先把自己的飞机备好。
+     */
+    private void ownPlanes(int tenant) {
+        for (int sysid : new int[] {1, 2}) {
+            registry.registerIfAbsent(sysid);
+            registry.assignTenant(sysid, tenant);
+        }
+    }
+
     private int createAsGlobalAdmin() {
         TenantContext.clear();
         return service.create(twoPlanes()).formationId();
+    }
+
+    // ---------------------------------------------------------------- 创建侧（口径-4）
+
+    @Test
+    @DisplayName("建编队只能引用自己可见的飞机：含未归属 / 他租户飞机一律 404，且不落下任何编队")
+    void creatingFormationRequiresVisibleMembers() {
+        registry.registerIfAbsent(1);
+        registry.assignTenant(1, 7);
+        registry.registerIfAbsent(2);
+        registry.assignTenant(2, 8);
+
+        TenantContext.setTenantId(7);
+        assertThatThrownBy(() -> service.create(twoPlanes()))
+                .as("成员里有他租户的 2 号机：整单拒绝")
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("sysid 2 unknown or not visible");
+        assertThat(service.activeFormations())
+                .as("拒绝了就不能留下半截编队（FormationKeeper 会拿成员列表去下发命令）")
+                .isEmpty();
+
+        ownPlanes(7);
+        assertThat(service.create(twoPlanes())).as("两架都是自己的：照常创建").isNotNull();
     }
 
     // ---------------------------------------------------------------- 读侧
@@ -107,6 +143,7 @@ class FormationTenantIsolationTest {
     @Test
     @DisplayName("归属明确的编队：本租户可读，他租户按不存在")
     void ownedFormationIsIsolatedBetweenTenants() {
+        ownPlanes(7);
         TenantContext.setTenantId(7);
         int id = service.create(twoPlanes()).formationId();
 
@@ -124,6 +161,7 @@ class FormationTenantIsolationTest {
     @Test
     @DisplayName("写方法对他租户编队：一律按「不存在」拒绝，不泄露存在性")
     void writesOnForeignFormationAreRejectedAsNotFound() {
+        ownPlanes(7);
         TenantContext.setTenantId(7);
         int id = service.create(twoPlanes()).formationId();
 

@@ -112,12 +112,14 @@ class SysidVisibilityBodyAdviceTest {
     }
 
     @Test
-    @DisplayName("全局域：supports=false 且 afterBodyRead 直通（dev/test/后台线程不受影响）")
+    @DisplayName("全局域：supports=false 且 afterBodyRead 直通（dev/test/后台线程不受影响）；返回体原样带回")
     void globalScopePassesThrough() throws Exception {
         MethodParameter p = param(PlainTarget.class, "handle");
         org.assertj.core.api.Assertions.assertThat(advice.supports(p, null, null)).isFalse();
 
-        advice.afterBodyRead(new SysidDto(42), null, p, null, null);
+        SysidDto body = new SysidDto(42);
+        Object returned = advice.afterBodyRead(body, null, p, null, null);
+        org.assertj.core.api.Assertions.assertThat(returned).isSameAs(body);
         verify(guard, never()).requireVisible(anyInt());
     }
 
@@ -129,5 +131,44 @@ class SysidVisibilityBodyAdviceTest {
                 advice.supports(param(PlainTarget.class, "handle"), null, null)).isTrue();
         org.assertj.core.api.Assertions.assertThat(
                 advice.supports(param(ExemptTarget.class, "handle"), null, null)).isFalse();
+    }
+
+    @Test
+    @DisplayName("键集里的每个名字都真实生效（防止「登记了键但提取漏了」）：逐个键单独送一个机号")
+    void everyRegisteredKeyIsHonoured() {
+        TenantContext.setTenantId(7);
+        int sysid = 100;
+        for (String key : SysidVisibilityBodyAdvice.SYSID_KEYS) {
+            sysid++;
+            advice.afterBodyRead(Map.of(key, sysid), null, null, null, null);
+            verify(guard).requireVisible(sysid);
+        }
+    }
+
+    @Test
+    @DisplayName("二轮新增键的列表形态（2026-12-27 H5）：droneSysids / targetSysids / leaderSysid 逐项校验")
+    void roundTwoListKeysAreChecked() {
+        TenantContext.setTenantId(7);
+
+        advice.afterBodyRead(Map.of("droneSysids", List.of(14, 15)), null, null, null, null);
+        verify(guard).requireVisible(14);
+        verify(guard).requireVisible(15);
+        advice.afterBodyRead(Map.of("targetSysids", List.of(16, 17)), null, null, null, null);
+        verify(guard).requireVisible(16);
+        verify(guard).requireVisible(17);
+        advice.afterBodyRead(Map.of("leaderSysid", 18), null, null, null, null);
+        verify(guard).requireVisible(18);
+    }
+
+    @Test
+    @DisplayName("Iterable 请求体（列表）：逐元素提取——Map 元素与 POJO 元素都校验（列表包装绕不过守卫）")
+    void iterableBodyElementsAreChecked() {
+        TenantContext.setTenantId(7);
+
+        advice.afterBodyRead(List.of(Map.of("sysid", 21)), null, null, null, null);
+        verify(guard).requireVisible(21);
+
+        advice.afterBodyRead(List.of(new SysidDto(22)), null, null, null, null);
+        verify(guard).requireVisible(22);
     }
 }

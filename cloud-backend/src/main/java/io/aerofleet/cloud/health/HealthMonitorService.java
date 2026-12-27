@@ -3,6 +3,7 @@ package io.aerofleet.cloud.health;
 import io.aerofleet.cloud.gateway.BoundedHistory;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -367,15 +368,27 @@ public class HealthMonitorService {
         return h == null ? new ArrayList<>() : h.toList();
     }
 
-    /** 获取所有已评分无人机的最新评分列表。 */
+    /**
+     * 获取调用者可见无人机的最新评分列表（口径-6，2026-12-27 二轮 H7）。
+     * <p>
+     * 此前是全量 {@code latestScores}：评分由后台巡检对全部在册设备计算，任何租户都能读到
+     * 别家飞机的健康状况。租户域下只保留自己可见设备的数据行；全局域（含后台线程）不变。
+     * {@link #getWarnings()} 经这里取数，随之过滤。
+     */
     public List<HealthScore> getFleetScores() {
-        return new ArrayList<>(latestScores.values());
+        List<HealthScore> visible = new ArrayList<>();
+        for (HealthScore score : latestScores.values()) {
+            if (TenantVisibilityGuard.isVisible(registry, score.getSysid())) {
+                visible.add(score);
+            }
+        }
+        return visible;
     }
 
-    /** 获取所有健康告警（状态为 WARNING 或 CRITICAL 的部件）。 */
+    /** 获取调用者可见无人机的健康告警（状态为 WARNING 或 CRITICAL 的部件；随 {@link #getFleetScores()} 过滤）。 */
     public List<ComponentScore> getWarnings() {
         List<ComponentScore> warnings = new ArrayList<>();
-        for (HealthScore hs : latestScores.values()) {
+        for (HealthScore hs : getFleetScores()) {
             for (ComponentScore cs : hs.getComponentScores().values()) {
                 if (cs.getStatus() != ComponentScore.Status.HEALTHY) {
                     warnings.add(cs);

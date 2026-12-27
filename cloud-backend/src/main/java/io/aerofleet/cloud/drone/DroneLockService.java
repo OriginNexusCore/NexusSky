@@ -3,6 +3,7 @@ package io.aerofleet.cloud.drone;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.mavlink.enums.MavEnums;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -124,11 +125,14 @@ public class DroneLockService {
         return state != null && state.isLocked();
     }
 
-    /** 获取所有已锁定无人机（按 sysid 升序）。 */
-    public List<LockState> getLockedDrones() {
+    /**
+     * 获取调用者可见无人机的锁定状态（口径-6，2026-12-27 二轮 H7：租户域下只见自己可见设备；
+     * 全局域不变——调度等内部逻辑跑在没有租户上下文的线程上，仍然看全量）。
+     */
+    private List<LockState> visibleLockStates() {
         List<LockState> list = new ArrayList<>();
         for (LockState state : lockStates.values()) {
-            if (state.isLocked()) {
+            if (TenantVisibilityGuard.isVisible(registry, state.getSysid())) {
                 list.add(state);
             }
         }
@@ -136,11 +140,20 @@ public class DroneLockService {
         return list;
     }
 
-    /** 获取所有无人机锁定状态（按 sysid 升序）。 */
-    public List<LockState> getAllLockStates() {
-        List<LockState> list = new ArrayList<>(lockStates.values());
-        list.sort((a, b) -> Integer.compare(a.getSysid(), b.getSysid()));
+    /** 获取调用者可见的已锁定无人机（按 sysid 升序；可见性见 {@link #visibleLockStates()}）。 */
+    public List<LockState> getLockedDrones() {
+        List<LockState> list = new ArrayList<>();
+        for (LockState state : visibleLockStates()) {
+            if (state.isLocked()) {
+                list.add(state);
+            }
+        }
         return list;
+    }
+
+    /** 获取调用者可见无人机的锁定状态（按 sysid 升序；可见性见 {@link #visibleLockStates()}）。 */
+    public List<LockState> getAllLockStates() {
+        return visibleLockStates();
     }
 
     /**

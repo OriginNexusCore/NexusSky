@@ -93,9 +93,11 @@ public class OrchestrationPlanService {
      * @param name         计划名称
      * @param resourcePool 资源池（无人机 ID 列表）
      * @param steps        步骤列表
-     * @param triggers     触发器列表（可为 null）
+     * @param triggers     触发器列表（可为 null）；其 {@code targetPlanId} 必须指向存在且
+     *                     对调用者可见的计划（口径-3，2026-12-27 二轮 H8）
      * @return 计划 ID
      * @throws IllegalArgumentException 校验失败时抛出
+     * @throws NotFoundException        触发器的目标计划不存在或属于其他租户
      */
     @Transactional
     public Long createPlan(String name, List<Integer> resourcePool,
@@ -122,6 +124,13 @@ public class OrchestrationPlanService {
         if (hasCircularDependency(steps)) {
             throw new IllegalArgumentException("步骤依赖图中存在循环依赖");
         }
+        // 触发器的目标必须先认归属，再落任何一行：触发器在后台线程对 targetPlanId 发暂停 / 恢复事件，
+        // 到那时没有请求上下文可比。此前不校验——任何租户都能建一个「到点恢复别人计划」的触发器。
+        if (triggers != null) {
+            for (ConditionTriggerEntity trigger : triggers) {
+                requireTriggerTargetVisible(trigger.getTargetPlanId());
+            }
+        }
 
         OrchestrationPlanEntity plan = new OrchestrationPlanEntity();
         plan.setName(name);
@@ -139,16 +148,31 @@ public class OrchestrationPlanService {
             stepRepository.save(step);
         }
 
-        // 保存触发器
+        // 保存触发器（归属跟随计划落库：TriggerManager 执行动作时拿它与目标计划的归属比对）
         if (triggers != null) {
             for (ConditionTriggerEntity trigger : triggers) {
                 trigger.setPlanId(plan.getPlanId());
+                trigger.setTenantId(plan.getTenantId());
                 triggerRepository.save(trigger);
             }
         }
 
         log.info("创建编排计划：planId={}, name={}, steps={}", plan.getPlanId(), name, steps.size());
         return plan.getPlanId();
+    }
+
+    /**
+     * 触发器的目标计划必须存在且属于当前租户域（全局域不限）；否则按「不存在」拒绝（404），
+     * 不用 403 暴露「这个 ID 属于别人」——与 {@link #requireVisiblePlan} 同一口径。
+     */
+    private void requireTriggerTargetVisible(Long targetPlanId) {
+        if (targetPlanId == null) {
+            return; // 留空 = 作用于触发器所属的计划本身
+        }
+        OrchestrationPlanEntity target = planRepository.findById(targetPlanId).orElse(null);
+        if (target == null || !TenantContext.canAccess(target.getTenantId())) {
+            throw new NotFoundException("计划不存在：" + targetPlanId);
+        }
     }
 
     /**

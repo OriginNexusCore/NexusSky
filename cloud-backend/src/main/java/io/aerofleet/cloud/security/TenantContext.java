@@ -112,6 +112,35 @@ public final class TenantContext {
     }
 
     /**
+     * 资源归属可见性（唯一口径，2026-12-27 二轮口径-3）。
+     * <p>
+     * 三态与 {@link #resolveTenantScope} 同源：
+     * <ul>
+     *   <li>全局域（null，含无请求上下文的后台线程）→ 全见；</li>
+     *   <li>{@link #NO_ACCESS} → 什么都不可见（哪怕资源行被哨兵值污染也不可见）；</li>
+     *   <li>租户域 → 仅归属等于本租户的资源；<b>未归属资源（{@code resourceTenantId == null}：
+     *       全局管理员创建 / 历史数据 / 未指派）仅全局域可见</b>——与 {@code DeviceRegistry}
+     *       对未归属设备的口径一致。</li>
+     * </ul>
+     * 刻意不提供「未归属放行」的分支：各服务此前各写各的，
+     * {@code taskTenant == null || tenantId.equals(taskTenant)} 一类松写法会让所有租户都能看到、
+     * 操作全局管理员创建的任务。判定收拢到这里之后，口径只有这一处。
+     *
+     * @param resourceTenantId 资源记录里的租户归属；null 表示未归属
+     * @return 当前调用者能否看到 / 操作该资源
+     */
+    public static boolean canAccess(Integer resourceTenantId) {
+        Integer caller = getEffectiveTenantId();
+        if (caller == null) {
+            return true;
+        }
+        if (NO_ACCESS.equals(caller)) {
+            return false;
+        }
+        return resourceTenantId != null && resourceTenantId.equals(caller);
+    }
+
+    /**
      * 清理当前线程的租户上下文。
      * <p>
      * 必须在请求结束时调用（通常在 filter 的 finally 块中），

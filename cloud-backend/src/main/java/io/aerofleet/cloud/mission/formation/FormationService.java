@@ -8,6 +8,7 @@ import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.gateway.UdpGateway;
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.mavlink.enums.MavEnums;
 import io.aerofleet.mavlink.messages.LedControlMsg;
 import org.slf4j.Logger;
@@ -229,6 +230,14 @@ public class FormationService {
             if (sysid < 1 || sysid > 254) {
                 throw new BadRequestException("member sysid must be 1-254");
             }
+        }
+        // 口径-4（2026-12-27 二轮 H5）：成员必须对调用者可见，不可见一律 404。字段名 members 不含 Sysid，
+        // SysidVisibilityBodyAdvice 认不出来，只能在这里显式校验（由 SysidBodyFieldCoverageTest 登记）。
+        // 为什么必须卡在创建时：FormationKeeper / FormationPusher 跑在 @Scheduled 线程上，那里没有
+        // 租户上下文（= 全局域），DroneCommandService 的检查在那条路上不生效——创建时只允许引用
+        // 本租户的飞机，后台线程才不可能对他人的飞机下令。长机 leaderSysid 由 advice 按键名校验。
+        for (int sysid : req.members) {
+            TenantVisibilityGuard.requireVisible(registry, sysid);
         }
         if (req.spacing < FormationGeometry.MIN_SPACING_M) {
             throw new BadRequestException("spacing must be >= " + FormationGeometry.MIN_SPACING_M + "m");

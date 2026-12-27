@@ -206,8 +206,9 @@
                       <counter>LINE</counter>
                       <value>COVEREDRATIO</value>
                       <!-- 2026-10-23 由 0.65 抬到 0.70：补 45 例测试后实测 70.4%；
+                           2026-12-27 由 0.70 抬到 0.80：二轮租户面收口 +72 例后实测 80.4%；
                            覆盖率门禁(strict)要求声明值等于实测向下取整到 5%。 -->
-                      <minimum>0.70</minimum>
+                      <minimum>0.80</minimum>
                     </limit>
                   </limits>
                 </rule>

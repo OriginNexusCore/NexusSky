@@ -1,6 +1,8 @@
 package io.aerofleet.cloud.api.controller;
 
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,7 +36,9 @@ class EmergencyOrchPathVariableTest {
     void setUp() {
         ApplicationEventPublisher noop = event -> { };
         EmergencyOrchService service = new EmergencyOrchService(null, noop);
-        mvc = MockMvcBuilders.standaloneSetup(new EmergencyOrchController(service)).build();
+        mvc = MockMvcBuilders.standaloneSetup(
+                new EmergencyOrchController(service, new TenantVisibilityGuard(new DeviceRegistry())))
+                .build();
     }
 
     private static String validBody() {

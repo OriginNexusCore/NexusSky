@@ -3,6 +3,7 @@ package io.aerofleet.cloud.api.controller;
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,9 +43,32 @@ import java.util.Map;
 public class EmergencyOrchController {
 
     private final EmergencyOrchService service;
+    private final TenantVisibilityGuard visibilityGuard;
 
-    public EmergencyOrchController(EmergencyOrchService service) {
+    public EmergencyOrchController(EmergencyOrchService service, TenantVisibilityGuard visibilityGuard) {
         this.service = service;
+        this.visibilityGuard = visibilityGuard;
+    }
+
+    /**
+     * 请求体里调用方<b>显式给出</b>的机号必须对调用者可见（口径-4，2026-12-27 二轮 H8）：
+     * 不可见 / 不存在一律 404，文案与 SysidVisibilityInterceptor 一致。
+     * <p>
+     * 放在 Web 入口而不是 {@code EmergencyOrchService.start()}：服务层的 start 另有报警桥
+     * （{@code AlarmToOrchBridge}）、{@code EmergencyAdapter}、replan 三个内部调用方，给的是
+     * 系统占位号或创建时已过检的机号；预设场景默认填的 {@code 1..N} 同理不在此校验。
+     * 这些路径影响他人的面由事件作用域兜住（口径-7，{@code TriggerManager}）。
+     */
+    private List<Integer> visibleDroneIds(List<Integer> droneIds) {
+        if (droneIds == null) {
+            return new ArrayList<>();
+        }
+        for (Integer sysid : droneIds) {
+            if (sysid != null) {
+                visibilityGuard.requireVisible(sysid);
+            }
+        }
+        return droneIds;
     }
 
     /**
@@ -62,7 +86,7 @@ public class EmergencyOrchController {
         int centerLat = req.centerLat() == null ? 0 : req.centerLat();
         int centerLon = req.centerLon() == null ? 0 : req.centerLon();
         int radius = req.radius() == null ? 1000 : req.radius();
-        List<Integer> droneIds = req.droneIds() == null ? new ArrayList<>() : req.droneIds();
+        List<Integer> droneIds = visibleDroneIds(req.droneIds());
         long planId = service.start(scenarioType, centerLat, centerLon, radius, droneIds);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("planId", planId);
@@ -187,7 +211,7 @@ public class EmergencyOrchController {
         int centerLat = req.centerLat() == null ? 0 : req.centerLat();
         int centerLon = req.centerLon() == null ? 0 : req.centerLon();
         int radius = req.radius() == null ? 0 : req.radius();
-        List<Integer> droneIds = req.droneIds() == null ? new ArrayList<>() : req.droneIds();
+        List<Integer> droneIds = visibleDroneIds(req.droneIds());
         long planId = service.startScenario(type, centerLat, centerLon, radius, droneIds);
         if (planId < 0) {
             return ResponseEntity.status(404).body(

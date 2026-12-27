@@ -59,7 +59,7 @@ mvn -pl cloud-backend -am verify
 > `CHANGELOG.md` 排查备注）。一律用 `-am`，或先跑 `mvn install -DskipTests`。
 > 门禁 `scripts/check-maven-incantations.py` 会检查文档/脚本里的裸 `-pl`。
 
-覆盖率要求：`cloud-backend` 行覆盖率最低 50%（`jacoco-maven-plugin` 配置）。
+覆盖率要求：`cloud-backend` 行覆盖率最低 80%（`jacoco-maven-plugin` 配置；2026-12-27 由 0.70 抬到 0.80，见 `ci-coverage-threshold.sh --strict` 棘轮）。
 
 ### 2.2 前端构建
 
@@ -236,7 +236,7 @@ bash scripts/e2e-smoke.sh
 
 ### 2.8 变异测试门禁（测"盯住了没有"，不只测"跑到过没有"）
 
-常规覆盖率（jacoco，阈值 0.65）回答的是「**这段代码被跑到过没有**」，
+常规覆盖率（jacoco，阈值 0.80）回答的是「**这段代码被跑到过没有**」，
 回答不了「**这段代码的行为被钉住了没有**」——
 一段被调用一百次、却只断言「没抛异常」的代码，覆盖率是满的，
 但把它的行为改掉（返回 null、把 `>=` 改成 `>`、删掉一次加密调用），

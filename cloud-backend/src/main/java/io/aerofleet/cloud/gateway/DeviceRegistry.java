@@ -30,7 +30,7 @@ import java.util.stream.Collectors;
  * </ul>
  */
 @Component
-public class DeviceRegistry { // MUTANT
+public class DeviceRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(DeviceRegistry.class);
 

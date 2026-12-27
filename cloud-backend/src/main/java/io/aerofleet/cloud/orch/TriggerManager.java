@@ -38,11 +38,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * 核心职责：
  * <ul>
- *   <li>监听应急启动事件，自动暂停资源池有交集的运行中计划</li>
- *   <li>监听应急结束事件，推送恢复通知（不自动恢复，由操作员手动恢复）</li>
+ *   <li>监听应急启动事件，自动暂停资源池有交集的运行中计划（限同租户域，口径-7）</li>
+ *   <li>监听应急结束事件，恢复同租户域内因应急暂停的计划（限同租户域，口径-7）</li>
  *   <li>监听步骤完成事件，检查 on-complete 触发器</li>
  *   <li>定时检查 TIMER 类型触发器</li>
  * </ul>
+ * <p>
+ * 作用域口径（2026-12-27 二轮 H8）：这里所有的联动都是「一个租户的计划引发、作用于另一批计划」，
+ * 所以只作用于<b>同租户域</b>的计划——引发方归属为 null（全局）才覆盖全部；他租户的计划、
+ * 以及未归属计划（口径-3），都不因别人发起的应急或触发器而改变状态。
  * <p>
  * 线程安全：事件监听方法由 Spring 的事件分发器调度，定时任务由 Spring 的调度器调度。
  * 使用 {@link ConcurrentHashMap} 缓存定时触发器的上次触发时间，避免并发重复触发。
@@ -76,15 +80,20 @@ public class TriggerManager {
     /**
      * 监听应急启动事件，暂停与应急无人机资源有交集的运行中编排计划。
      * <p>
-     * 遍历所有 RUNNING 状态的计划，检查其资源池与应急 droneIds 是否有交集。
+     * 遍历 RUNNING 状态的计划，检查其资源池与应急 droneIds 是否有交集。
      * 有交集的计划通过发布 {@link PausePlanEvent} 自动暂停。
+     * <p>
+     * 限同租户域（口径-7）：{@code droneIds} 来自应急启动请求，2026-12-27 之前任何租户提交
+     * 别家飞机的编号就能把别家正在运行的计划全部暂停；预设场景默认填的 {@code 1..N} 号机
+     * 更是会让「按预设启动」误伤恰好拥有这些机号的租户。
      *
      * @param event 应急启动事件
      */
     @EventListener
     @Transactional
     public void onEmergencyStart(EmergencyStartEvent event) {
-        log.info("onEmergencyStart: planId={}, droneIds={}", event.getPlanId(), event.getDroneIds());
+        log.info("onEmergencyStart: planId={}, droneIds={}, tenantId={}",
+                event.getPlanId(), event.getDroneIds(), event.getTenantId());
 
         Set<Integer> emergencyDroneIds = new HashSet<>(event.getDroneIds());
         if (emergencyDroneIds.isEmpty()) {
@@ -94,6 +103,9 @@ public class TriggerManager {
 
         List<OrchestrationPlanEntity> runningPlans = findPlansByStatus(PlanStatus.RUNNING);
         for (OrchestrationPlanEntity plan : runningPlans) {
+            if (!inScope(event.getTenantId(), plan.getTenantId())) {
+                continue; // 他租户 / 未归属的计划不因这场应急而暂停
+            }
             Set<Integer> planDrones = parseResourcePool(plan.getResourcePool());
             Set<Integer> intersection = new HashSet<>(planDrones);
             intersection.retainAll(emergencyDroneIds);
@@ -109,26 +121,43 @@ public class TriggerManager {
     }
 
     /**
-     * 监听应急结束事件，推送恢复通知。
+     * 监听应急结束事件，恢复因应急暂停的计划（{@code pauseReason=EMERGENCY}；手动暂停的不受影响）。
      * <p>
-     * 不自动恢复暂停的计划，由操作员根据通知手动恢复。
-     * 暂时通过发布 {@link ResumePlanEvent} 通知恢复。
+     * 限同租户域（口径-7）。2026-12-27 之前这里遍历<b>全部租户</b>的 PAUSED 计划：A 租户结束
+     * 一场应急，B 租户因自己仍在进行的应急而暂停的计划会被一并恢复运行。
+     * <p>
+     * 注意 {@link ResumePlanEvent} 的监听方 {@code OrchestrationPlanService.onResumePlan} 会把计划
+     * 置回 RUNNING 并推进步骤——这里是<b>自动恢复</b>（旧注释写的「不自动恢复、由操作员手动恢复」
+     * 与实现不符）。租户内「是哪一场应急暂停了我」尚未区分，重叠应急时先结束的那场会把另一场
+     * 仍占用的计划也恢复；这是已登记的待裁决项，见
+     * docs/decisions-2026-12-27-tenant-surface-hardening.md §7.6。
      *
      * @param event 应急结束事件
      */
     @EventListener
     @Transactional
     public void onEmergencyEnd(EmergencyEndEvent event) {
-        log.info("onEmergencyEnd: planId={}, pushing resume notification", event.getPlanId());
+        log.info("onEmergencyEnd: planId={}, tenantId={}", event.getPlanId(), event.getTenantId());
 
         // 只恢复因应急暂停的计划（pauseReason=EMERGENCY），手动暂停的计划不受影响
         List<OrchestrationPlanEntity> pausedPlans = findPlansByStatus(PlanStatus.PAUSED);
         for (OrchestrationPlanEntity plan : pausedPlans) {
-            if (plan.getPauseReason() == PauseReason.EMERGENCY) {
-                log.info("onEmergencyEnd: notifying resume availability for paused plan {}", plan.getPlanId());
-                eventPublisher.publishEvent(new ResumePlanEvent(this, plan.getPlanId()));
+            if (plan.getPauseReason() != PauseReason.EMERGENCY
+                    || !inScope(event.getTenantId(), plan.getTenantId())) {
+                continue; // 非应急暂停，或他租户 / 未归属的计划——不因这场应急结束而恢复
             }
+            log.info("onEmergencyEnd: resuming emergency-paused plan {}", plan.getPlanId());
+            eventPublisher.publishEvent(new ResumePlanEvent(this, plan.getPlanId()));
         }
+    }
+
+    /**
+     * 口径-7：引发方的归属为 null（全局管理员 / 无请求上下文的内部调用）⇒ 覆盖全部计划；
+     * 否则只覆盖归属相同的计划。未归属计划（tenant_id 为空的历史数据、后台线程创建的）
+     * 因此只受全局联动影响，与口径-3「未归属资源仅全局可见」同源。
+     */
+    private static boolean inScope(Integer ownerTenant, Integer planTenant) {
+        return ownerTenant == null || ownerTenant.equals(planTenant);
     }
 
     /**
@@ -319,6 +348,17 @@ public class TriggerManager {
         TriggerAction action = trigger.getAction();
         Long targetPlanId = trigger.getTargetPlanId() != null ? trigger.getTargetPlanId() : trigger.getPlanId();
 
+        // 口径-7：暂停 / 恢复会改变目标计划的状态，只能作用于触发器自己租户域内的计划。
+        // 触发器在后台线程执行，没有请求上下文可比，只能拿「触发器归属 vs 目标计划归属」判；
+        // 创建入口（OrchestrationPlanService.createPlan）已对 targetPlanId 校验过一次，
+        // 这里兜的是校验上线前写入的存量触发器。
+        if ((action == TriggerAction.PAUSE_PLAN || action == TriggerAction.RESUME_PLAN)
+                && !canActOn(trigger, targetPlanId)) {
+            log.warn("executeAction: {} on plan {} skipped - target plan is outside the trigger's "
+                    + "tenant scope (trigger {})", action, targetPlanId, trigger.getTriggerId());
+            return;
+        }
+
         switch (action) {
             case PAUSE_PLAN:
                 log.info("executeAction: PAUSE_PLAN for plan {}", targetPlanId);
@@ -338,6 +378,33 @@ public class TriggerManager {
             default:
                 log.warn("executeAction: unknown action {} for trigger {}", action, trigger.getTriggerId());
         }
+    }
+
+    /**
+     * 触发器能否作用于目标计划（口径-7）：双方归属都可知且不相等 ⇒ 不能。
+     * <ul>
+     *   <li>目标计划取不到（不存在 / 被删除）⇒ 放行：监听方 {@code onPausePlan / onResumePlan}
+     *       找不到计划本身就是空操作，与改动前行为一致；</li>
+     *   <li>触发器归属取自身 {@code tenant_id}（创建时落库），没有则回落到所属计划；
+     *       都取不到 = 未归属，按全局域处理，不受限。</li>
+     * </ul>
+     */
+    private boolean canActOn(ConditionTriggerEntity trigger, Long targetPlanId) {
+        OrchestrationPlanEntity target = targetPlanId == null ? null
+                : entityManager.find(OrchestrationPlanEntity.class, targetPlanId);
+        if (target == null) {
+            return true;
+        }
+        return inScope(triggerOwnerTenant(trigger), target.getTenantId());
+    }
+
+    private Integer triggerOwnerTenant(ConditionTriggerEntity trigger) {
+        if (trigger.getTenantId() != null) {
+            return trigger.getTenantId();
+        }
+        OrchestrationPlanEntity ownerPlan = trigger.getPlanId() == null ? null
+                : entityManager.find(OrchestrationPlanEntity.class, trigger.getPlanId());
+        return ownerPlan == null ? null : ownerPlan.getTenantId();
     }
 
     /**

@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.rid;
 
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.rid.model.BasicIdData;
 import io.aerofleet.cloud.rid.model.LocationData;
 import io.aerofleet.cloud.rid.model.OperatorIdData;
@@ -7,6 +8,7 @@ import io.aerofleet.cloud.rid.model.RidComplianceState;
 import io.aerofleet.cloud.rid.model.RidSnapshot;
 import io.aerofleet.cloud.rid.model.SelfIdData;
 import io.aerofleet.cloud.rid.model.SystemData;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -239,6 +241,45 @@ class RidStateManagerTest {
             RidSnapshot snapshot = manager.get(1);
             assertThat(snapshot.basicId()).isEqualTo(basicId);
             assertThat(snapshot.selfId()).isEqualTo(selfId);
+        }
+    }
+
+    // ─── 读面可见性（口径-6，2026-12-27 二轮 H7） ───
+
+    @Test
+    @DisplayName("getAll 按调用者可见性过滤：租户只见自己可见设备的快照，全局域全见")
+    void getAll_isFilteredByTenantVisibility() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1);
+        registry.assignTenant(1, 7);
+        registry.registerIfAbsent(2);
+        registry.assignTenant(2, 8);
+        RidStateManager scoped = new RidStateManager(config, registry);
+        scoped.updateBasicId(1, new BasicIdData(1, 2, "UAS-001"));
+        scoped.updateBasicId(2, new BasicIdData(1, 2, "UAS-002"));
+        try {
+            TenantContext.setTenantId(7);
+            assertThat(scoped.getAll()).extracting(RidSnapshot::sysid).containsExactly(1);
+            TenantContext.setTenantId(8);
+            assertThat(scoped.getAll()).extracting(RidSnapshot::sysid).containsExactly(2);
+            TenantContext.clear();
+            assertThat(scoped.getAll()).extracting(RidSnapshot::sysid).containsExactly(1, 2);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("不带注册表构造（单测姿势）：租户域读面为空（fail-closed），全局域照常")
+    void getAll_withoutRegistryIsFailClosedForTenants() {
+        manager.updateBasicId(1, new BasicIdData(1, 2, "UAS-001"));
+        try {
+            TenantContext.setTenantId(7);
+            assertThat(manager.getAll()).isEmpty();
+            TenantContext.clear();
+            assertThat(manager.getAll()).extracting(RidSnapshot::sysid).containsExactly(1);
+        } finally {
+            TenantContext.clear();
         }
     }
 }

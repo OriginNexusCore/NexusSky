@@ -1,5 +1,54 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(security): 租户面二轮收口（H5–H8：请求体设备引用全量登记 + 按 id 资源归属 + 机队级读泄露清单 + 编排/报警链作用域）
+
+2026-12-27 二轮（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7）：WorkBuddy 12-26/12-27
+两版外部报告独立点出 `InspectionController`，顺藤对 87 个控制器机械化清点，发现一轮 H1–H4 的缺口是
+三类结构性问题（创建/绑定时的设备归属、按 id 的资源控制、机队级读泄露），外加实施中发现的
+编排/报警链作用域缺口。口径-3~7 与逐项裁决见决策文档。
+
+- **H5 创建/绑定时的设备归属（口径-4）**：`SysidVisibilityBodyAdvice` 键集扩 `targetSysid` /
+  `leaderSysid` / `assignedSysid` / `droneSysids`；`FormationService.create` 显式校验 `members` 与
+  `leaderSysid`；新增反射门禁 `SysidBodyFieldCoverageTest`——请求体里以 `Sysid`/`Sysids` 结尾的字段
+  必须在键集内或端点显式豁免（带理由），**不以 Sysid 结尾的整数列表字段也必须登记**（新增即红，
+  三处已登记：formation members / emergency droneIds / orchestration resourcePool）。
+- **H6 按 id 的资源控制（口径-3/5）**：巡检任务（getTask 单一卡点覆盖读/启动/中止/进度/报告）、喷洒
+  `task`/`control`、表演任务（落 `tenant_id` + 列表过滤 + 按 id 校验）、调度任务改口径-3
+  （start/complete/fail/retry 补归属校验）、监控设备注销走租户过滤、告警联动规则管理面按租户过滤。
+  安防设备注册缺 `username` 由 500 改 400（构造器抛 `IllegalArgumentException` 被裸抛）。
+- **H7 机队级读泄露（口径-6）**：新链级不变量测试 `TenantReadLeakInventoryTest`——向运行中的
+  `RequestMappingHandlerMapping` 枚举全部无路径变量 GET，以租户 A 身份逐个调用，扫响应里 B 租户飞机的
+  sysid 痕迹（整数/字符串双形态）；OPERATOR 与 ADMIN 各一遍、每 40 请求轮换私有租户避开
+  `TenantInterceptor` 100 次/分钟限流；429 单独计为问题；每角色最少实际命中 60 端点防空转假绿。
+  清单先实测证有再修，三处泄露同一 `TenantVisibilityGuard.isVisible` 过滤（无注册表时租户域
+  fail-closed、全局域不变）：健康评分与告警（`HealthMonitorService`）、RID 状态（`RidStateManager`，
+  `/rid/status` 与 `/uspace/net-rid` 同经此；2026-12-23 D4 的「仅 ADMIN」是角色不是租户域）、锁定列表
+  （`DroneLockService`）。遥测派生存储（Mesh/卫星链路/应急通信/通信质量/离线报警/台账/维护/
+  video-fusion/celltower）登记为 PR-D 遗留，清单测试的已知盲区写明。
+- **H8 编排/报警链作用域（口径-7）**：`EmergencyStartEvent`/`EmergencyEndEvent` 显式带 `tenantId`
+  （构造器不再隐式读线程本地；MAVLink 完成回调带的是**计划的**租户）；`TriggerManager` 紧急暂停/恢复
+  按同租户域作用、PAUSE/RESUME 目标计划做 `canActOn`（越域 warn 不执行）、legacy 触发器回退取 owner
+  计划租户；`EmergencyOrchService.checkTenantAccess` 收紧为口径-3（`TenantContext.canAccess`）；
+  `createPlan` 校验触发器目标计划可见性（404 同不存在）并给触发器落 `tenantId` 戳；`emergency/orch`
+  的 `start`/`startScenario` 对显式 `droneIds` 逐架过检（校验放 Web 入口——服务层 `start()` 另有
+  报警桥/EmergencyAdapter/replan 三个内部调用方）；`AlarmLinkageEngine` 执行面按 `ruleAppliesTo`
+  过滤、`LinkageLog` 记执行规则的租户、跨租户 id `addRule` 由静默覆盖改 404、`testRule` 回放用规则
+  自己的租户。
+- **文档**：决策文档 §7 增补二轮全量清点（口径-3~7、H5–H8 立项、7.4 免改清单、7.5/7.6/7.7 边界与
+  遗留）；`docs/security-design.md` §4.5 覆盖边界补二轮补丁段；CHANGELOG 小节数 385→386。
+- **测试**：新增 5 个测试类（`EmergencyOrchTenantScopeTest`(7) / `SysidBodyFieldCoverageTest`(1) /
+  `TenantContextTest`(5) / `TenantOwnedResourceVisibilityTest`(5) / `TenantReadLeakInventoryTest`(2)），
+  既有 13 个测试类 +53 例（链级 `TenantSurfaceChainTest` 14→23、`TriggerManagerTest` 21→30、
+  `AlarmLinkageEngineTest` 16→24、`OrchestrationPlanServiceTest` 44→49 等）；19 个手造变异体
+  （H8 16 个 + H7 3 个）全部被预期测试杀死后回滚，源码零残留；PIT security 棘轮维持——本批覆盖到的
+  既有存活变异体（`ApiKeyController.listApiKeys` 5、`SysidVisibilityBodyAdvice.extract` 4）补断言钉住。
+  全量实测：Java **6878**（cloud-backend **4582**）；前端 727 不变。
+- **覆盖率棘轮**：cloud-backend 行覆盖率实测 80.4% → pom jacoco `<minimum>` 0.70→0.80
+  （`ci-coverage-threshold.sh --strict` 要求声明值 = 实测向下取整到 5%）；ci.yml 阈值注释表与
+  contributing-guide / mutation-testing 里陈旧的「0.65 / 50%」一并更正。
+- 计数：Java 6806→6878（+72）、cloud-backend 4510→4582；前端 727 不变；端点数不变（本批无新 REST）。
+
+
 ## [Unreleased] — docs(capacity): 备份恢复等体量演练（21.6 GiB / 97.2M 行，实测 dump 7.2 min + restore 38.6 min）
 
 2026-12-27 在专用 PG 15.20 容器里按生产当前完整索引集（V18 + V42 + V51）灌 9 场 × 1080 万行
@@ -4804,7 +4853,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-28 共有 385 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-28 共有 386 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5296,7 +5345,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 385 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 386 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

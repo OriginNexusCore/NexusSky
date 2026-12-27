@@ -5,8 +5,11 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -47,19 +50,33 @@ public class InspectionTaskService {
     private final InspectionTaskRepository taskRepo;
     private final InspectionReportRepository reportRepo;
     private final ObjectMapper mapper;
+    private final DeviceRegistry registry;
 
+    /** 测试 / 纯内存装配用：没有设备注册表 ⇒ 租户域下一律不可见（fail-closed），全局域不受影响。 */
     public InspectionTaskService(RoutePlannerService routePlanner,
                                  AnomalyDetectionService anomalyDetector,
                                  InspectionPresetFactory presetFactory,
                                  InspectionTaskRepository taskRepo,
                                  InspectionReportRepository reportRepo,
                                  ObjectMapper mapper) {
+        this(routePlanner, anomalyDetector, presetFactory, taskRepo, reportRepo, mapper, null);
+    }
+
+    @Autowired
+    public InspectionTaskService(RoutePlannerService routePlanner,
+                                 AnomalyDetectionService anomalyDetector,
+                                 InspectionPresetFactory presetFactory,
+                                 InspectionTaskRepository taskRepo,
+                                 InspectionReportRepository reportRepo,
+                                 ObjectMapper mapper,
+                                 DeviceRegistry registry) {
         this.routePlanner = routePlanner;
         this.anomalyDetector = anomalyDetector;
         this.presetFactory = presetFactory;
         this.taskRepo = taskRepo;
         this.reportRepo = reportRepo;
         this.mapper = mapper;
+        this.registry = registry;
         hydrateFromDb();
     }
 
@@ -130,23 +147,33 @@ public class InspectionTaskService {
         return task;
     }
 
-    /** 列出所有巡检任务（可按状态筛选）。 */
+    /** 列出巡检任务（可按状态筛选；租户域下只见其无人机可见的任务）。 */
     public List<InspectionTask> listTasks(InspectionTask.Status status) {
-        if (status == null) {
-            return new ArrayList<>(tasks.values());
-        }
         return tasks.values().stream()
-                .filter(t -> t.status() == status)
+                .filter(this::visible)
+                .filter(t -> status == null || t.status() == status)
                 .toList();
     }
 
-    /** 获取任务详情。 */
+    /**
+     * 获取任务详情。
+     * <p>
+     * 口径-5（2026-12-27 二轮 H6）：巡检任务绑定一台无人机，无人机对调用者不可见即不可见，
+     * 与不存在同一响应。这里是全部按 id 访问的唯一卡点——get / start / abort / progress /
+     * report / anomalies / photos / export 都经它，一处判定全覆盖。
+     * 后台路径（{@link #completeFromRun} / {@link #failTask}，无机巢调度线程）没有租户上下文，
+     * 属全局域，不受影响。
+     */
     public InspectionTask getTask(String taskId) {
         InspectionTask task = tasks.get(taskId);
-        if (task == null) {
+        if (task == null || !visible(task)) {
             throw new NotFoundException("inspection task not found: " + taskId);
         }
         return task;
+    }
+
+    private boolean visible(InspectionTask task) {
+        return TenantVisibilityGuard.isVisible(registry, task.assignedSysid());
     }
 
     /** 获取任务航点。 */

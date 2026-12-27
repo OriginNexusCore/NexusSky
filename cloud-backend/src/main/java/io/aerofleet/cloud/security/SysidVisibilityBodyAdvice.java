@@ -31,8 +31,22 @@ import java.util.Map;
 @RestControllerAdvice
 public class SysidVisibilityBodyAdvice extends RequestBodyAdviceAdapter {
 
-    /** 识别的请求体顶层键（与既有 DTO/Map 约定一致）。 */
-    static final List<String> SYSID_KEYS = List.of("sysid", "sysids", "targetSysids");
+    /**
+     * 识别的请求体顶层键。
+     * <p>
+     * 口径-4（2026-12-27 二轮 H5）：**设备引用字段以 {@code Sysid} / {@code Sysids} 结尾**，被引用的无人机
+     * 必须对调用者可见（任务创建 / 绑定时的设备归属）。一轮只认前三个键，于是 {@code targetSysid}
+     * （喷洒 / 配送）、{@code leaderSysid}（编队长机）、{@code droneSysids}（表演）都从守卫旁边走了过去。
+     * <p>
+     * 刻意**不**收录的同形字段（只具元数据意义，不指向被控设备，登记见
+     * {@code SysidBodyFieldCoverageTest}）：{@code toSysid}（基站切换消息里的目标，不是无人机）、
+     * {@code relayDroneSysid}（LoRa 回传的中继机）、{@code sourceSysid}（空地协同的来源机）、
+     * {@code droneSysid}（机巢的托管机：注册与 OSD 更新绑定由 {@code DockService.validateDroneBinding}
+     * 按机巢归属校验，口径更严，不走这里）。
+     */
+    static final List<String> SYSID_KEYS = List.of(
+            "sysid", "sysids", "targetSysids",
+            "targetSysid", "leaderSysid", "assignedSysid", "droneSysids");
 
     private static final Logger log = LoggerFactory.getLogger(SysidVisibilityBodyAdvice.class);
 

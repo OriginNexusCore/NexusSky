@@ -85,8 +85,10 @@ public class SurveillanceDeviceRegistry {
         if (device == null) {
             throw new IllegalArgumentException("device must not be null");
         }
-        // 设置租户 ID（从当前请求上下文获取）
-        device.tenantId = TenantContext.getEffectiveTenantId();
+        // 设置租户 ID（从当前请求上下文获取）。
+        // 用 getWritableTenantId 而不是 getEffectiveTenantId：NO_ACCESS 的哨兵值不得落成设备归属
+        // （TenantContext 的契约），无归属调用者登记的设备按「未归属」处理（仅全局可见）。
+        device.tenantId = TenantContext.getWritableTenantId();
         devices.put(device.id, device);
         persistDevice(device);
         log.info("Surveillance device registered: id={} vendor={} ip={}:{} tenantId={}",
@@ -105,6 +107,11 @@ public class SurveillanceDeviceRegistry {
     @Transactional
     public SurveillanceDevice unregister(String deviceId) {
         if (deviceId == null) return null;
+        // H6（2026-12-27 二轮）：先按租户可见性取——他租户 / 未归属设备对租户域调用者而言等于不存在——
+        // 再删。此前直接 devices.remove(id)：任何租户的 OPERATOR 都能按 id 注销别家的摄像头（连 DB 行一起）。
+        if (getDevice(deviceId) == null) {
+            return null;
+        }
         SurveillanceDevice removed = devices.remove(deviceId);
         if (removed != null) {
             deleteDeviceFromDb(deviceId);

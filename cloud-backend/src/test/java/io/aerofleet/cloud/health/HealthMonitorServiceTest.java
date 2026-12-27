@@ -1,5 +1,7 @@
 package io.aerofleet.cloud.health;
 
+import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -338,5 +340,37 @@ class HealthMonitorServiceTest {
         service.updateScore(service.calculateScore(1, t));
         service.updateScore(service.calculateScore(2, t));
         assertThat(service.getFleetScores()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("口径-6：机队评分与健康告警按调用者可见性过滤——他租户 / 未归属设备的不出现；全局域全见")
+    void fleetScoresAndWarningsAreFilteredByTenantVisibility() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1);
+        registry.assignTenant(1, 7);
+        registry.registerIfAbsent(2); // 未归属：仅全局可见
+        registry.registerIfAbsent(3);
+        registry.assignTenant(3, 8);
+        HealthMonitorService scoped = new HealthMonitorService(registry);
+        scoped.updateScore(scoped.calculateScore(1, snapshot()));
+        TelemetrySnapshot critical = snapshot();
+        critical.setBatteryPct(5); // 让 2、3 号机带出告警
+        scoped.updateScore(scoped.calculateScore(2, critical));
+        scoped.updateScore(scoped.calculateScore(3, critical));
+        assertThat(scoped.getWarnings()).as("全局域：2、3 号机的告警都在").isNotEmpty();
+
+        try {
+            TenantContext.setTenantId(7);
+            assertThat(scoped.getFleetScores()).extracting(HealthScore::getSysid).containsExactly(1);
+            assertThat(scoped.getWarnings()).as("他租户 / 未归属设备的告警不外泄").isEmpty();
+            TenantContext.setTenantId(8);
+            assertThat(scoped.getFleetScores()).extracting(HealthScore::getSysid).containsExactly(3);
+            assertThat(scoped.getWarnings()).isNotEmpty();
+            TenantContext.clear();
+            assertThat(scoped.getFleetScores()).extracting(HealthScore::getSysid)
+                    .containsExactlyInAnyOrder(1, 2, 3);
+        } finally {
+            TenantContext.clear();
+        }
     }
 }
