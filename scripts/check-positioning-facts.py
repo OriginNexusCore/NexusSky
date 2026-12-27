@@ -109,6 +109,18 @@ def check_evidence(facts, root):
                 if ev["text"] not in _read(p):
                     problems.append(
                         f"事实 {fid} 的证据不成立：{ev['path']} 里已找不到 {ev['text']!r}")
+            elif kind == "file_not_contains":
+                # 反向证据（2026-12-28 加）：对外第一页不得再出现旧口径词。
+                # 缺这条时「改回旧词」没人能拦住——旧口径残留正是 12-26/12-27 报告里
+                # 「7 天未修」的那类漂移。
+                p = os.path.join(root, ev["path"])
+                if not os.path.isfile(p):
+                    problems.append(f"事实 {fid} 的证据不成立：文件不存在 {ev['path']}")
+                    continue
+                if ev["text"] in _read(p):
+                    problems.append(
+                        f"事实 {fid} 的证据不成立：{ev['path']} 里出现了不应有的 {ev['text']!r}"
+                        f"（旧口径/过期声明残留）")
             elif kind == "file_count_at_least":
                 d = os.path.join(root, ev["path"])
                 if not os.path.isdir(d):
@@ -310,6 +322,16 @@ def _fixture(root):
                 "evidence": [{"kind": "no_file_matching", "glob": "code/NeverThere*.java"}],
                 "contradicting_phrases": [],
             },
+            {
+                "id": "surface_old_term",
+                "label": "对外文字不得再出现旧口径词（file_not_contains 反向证据）",
+                "status": "done",
+                "in_gap_table": False,
+                "evidence": [
+                    {"kind": "file_not_contains", "path": "code/Thing.java", "text": "过时旧词"}
+                ],
+                "contradicting_phrases": [],
+            },
         ],
     }
     doc = (
@@ -445,6 +467,21 @@ def self_test():
             failures.append("待补项不在 §7.2 表里没被抓到")
         else:
             print("  [ok] 待补项不在 §7.2 表里被报出")
+
+        # ⑪ file_not_contains（反向证据）：旧口径词重新出现在对外文字里 ⇒ 必须报出
+        with io.open(facts_path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(facts, ensure_ascii=False, indent=2))
+        with io.open(doc_path, "w", encoding="utf-8") as fh:
+            fh.write(doc)
+        with io.open(os.path.join(tmp, "code", "Thing.java"), "a", encoding="utf-8") as fh:
+            fh.write("// 过时旧词\n")
+        problems, _ = run(facts_path, doc_path, root=tmp)
+        if not any("不应有的" in p for p in problems):
+            failures.append("file_not_contains 没抓到旧口径词重新出现")
+        else:
+            print("  [ok] file_not_contains 抓到旧口径词重新出现")
+        with io.open(os.path.join(tmp, "code", "Thing.java"), "w", encoding="utf-8") as fh:
+            fh.write("// marker-xyz\n")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -453,9 +490,9 @@ def self_test():
         for f in failures:
             print("  - %s" % f)
         return 1
-    print("自测通过（干净态 + 9 个反例：证据失效 / 待补项被划掉 / 已完成项没划掉 / "
+    print("自测通过（干净态 + 10 个反例：证据失效 / 待补项被划掉 / 已完成项没划掉 / "
           "待补项不在 §7.2 表里 / §1.4 计数不符 / 反证短语残留 / 事实源形状错误 / "
-          "「不存在」类证据失效 / 「文件存在」类证据失效）")
+          "「不存在」类证据失效 / 「文件存在」类证据失效 / file_not_contains 旧口径词复现）")
     return 0
 
 

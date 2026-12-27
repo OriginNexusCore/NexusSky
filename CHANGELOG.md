@@ -1,5 +1,24 @@
 # NexusSky 变更日志
 
+## [Unreleased] — docs(positioning): 对外第一页口径对齐白皮书 + 阶段事实门禁反向证据
+
+2026-12-28 收口 12-26/12-27 外部报告 P0 #4：对外第一页仍写「无人机智能操控系统 / 骨架 / 开源核心」，
+与 `docs/PRODUCT-POSITIONING.md` v2.0（多机协同调度云平台中间件）及 `LICENSE`（专有软件）冲突 7 天；
+`docs/architecture.md` 停在 v1.0（09-17），早于 `orchestration-core` 拆出。
+
+- **README 顶部**：标题改「多机协同调度云平台中间件」；「定位」段改为白皮书 §1.1 口径（面向二线
+  整机厂商 / 行业解决方案商 / 飞控厂商 / eVTOL 企业的中间件，客户自带飞机），保留 PoC 与「未与
+  真机联调」的诚实限定。
+- **ROADMAP「商业模式定位」**：「开源核心 + 私有化交付」→「专有软件（Proprietary，非开源，见 LICENSE）」
+  （与 README「不是开源项目」及 LICENSE 一致）。
+- **docs/architecture.md v1.1**：模块依赖图补 `orchestration-core` / `sdk-java` / `regulator-sim`（按各
+  pom 实际依赖连边）；安全架构 JwtTokenProvider 改「RS256 / HS256」；消息注册表补 30064–30066；
+  顶部加定位一行。
+- **阶段事实门禁**：`docs/stage-facts.json` 加两条事实 `readme_positioning_term` / `license_mode`
+  （文件含定位词 / 不含旧词 + LICENSE 专有软件口径）；`check-positioning-facts.py` 新增证据类型
+  `file_not_contains`（反向证据：旧口径词重新出现即红）+ 自测第 ⑪ 例（自测 10 反例）。
+- 计数：CHANGELOG 小节数 386→387；纯文档 + 门禁改动，测试计数不变。
+
 ## [Unreleased] — fix(security): 租户面二轮收口（H5–H8：请求体设备引用全量登记 + 按 id 资源归属 + 机队级读泄露清单 + 编排/报警链作用域）
 
 2026-12-27 二轮（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7）：WorkBuddy 12-26/12-27
@@ -4853,7 +4872,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-28 共有 386 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-28 共有 387 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5345,7 +5364,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 386 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 387 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
