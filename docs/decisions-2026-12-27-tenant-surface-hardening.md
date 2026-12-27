@@ -164,7 +164,7 @@
 - `docs/security-design.md` §4.5 覆盖边界更新（新的统一守卫、body advice、资源归属、剩余已知边界）。
 - `CHANGELOG.md` 新节（小节数 382 → 383，头部说明与索引表同步）。
 - `README.md` 文档篇数 64 → 65（新增本文）。
-- 测试计数：全量实测 Java **6803** / cloud-backend **4510**（+32：新增 5 个测试类 28 例 +
+- 测试计数：全量实测 Java **6806** / cloud-backend **4510**（+32：新增 5 个测试类 28 例 +
   `TenantFilterTest`/`AlarmEventStoreTest` 各 +2）；前端 727 不变——README/ROADMAP/docs 十处口径同步。
 - 门禁：`check-repo-hygiene` / `check-doc-counts` / `check-test-count-docs` / `check-positioning-facts` /
   `check-empty-catch` / `check-destructive-migration` / `check-release-config` / `check-claimed-endpoint-count` /

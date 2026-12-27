@@ -4,6 +4,7 @@ import io.aerofleet.mavlink.MavlinkFrame;
 import io.aerofleet.sim.comm.MavlinkTransport;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
@@ -86,6 +87,22 @@ final class TopologyChannel {
 
         @Override
         public void send(MavlinkFrame frame) throws IOException {
+            channel.broadcast(sysid, frame);
+        }
+
+        @Override
+        public void send(MavlinkFrame frame, InetSocketAddress destination) throws IOException {
+            // 测试拓扑中的节点地址约定：127.0.0.1:10000+sysid（与 MeshRouter 的 neighbor.addr 一致）；
+            // 其它地址（如 meshGroupAddress）仍按广播语义处理，保持既有路由测试的拓扑行为不变。
+            if (destination != null && destination.getAddress() != null
+                    && destination.getAddress().isLoopbackAddress()
+                    && destination.getPort() > 10000) {
+                NodeTransport target = channel.nodes.get(destination.getPort() - 10000);
+                if (target != null && channel.connected(sysid, target.sysid)) {
+                    target.deliver(frame);
+                }
+                return;
+            }
             channel.broadcast(sysid, frame);
         }
 

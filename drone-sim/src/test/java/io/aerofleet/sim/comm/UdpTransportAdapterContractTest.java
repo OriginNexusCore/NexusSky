@@ -172,6 +172,22 @@ class UdpTransportAdapterContractTest {
     }
 
     @Test
+    @DisplayName("显式目的地址时只单播到该地址，不再发往默认组播目标（Mesh 逐跳 nextHop 依赖）")
+    void sendWithExplicitDestinationGoesOnlyThere() throws IOException {
+        UdpTransportAdapter adapter = new UdpTransportAdapter(transport, peerAddress());
+        try (DatagramSocket other = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0))) {
+            other.setSoTimeout(2000);
+            MavlinkFrame f = frame(7, (byte) 11, (byte) 12);
+            adapter.send(f, new InetSocketAddress("127.0.0.1", other.getLocalPort()));
+
+            byte[] buf = new byte[512];
+            DatagramPacket p = new DatagramPacket(buf, buf.length);
+            other.receive(p);
+            assertThat(Arrays.copyOf(p.getData(), p.getLength())).isEqualTo(f.encodeV2());
+        }
+    }
+
+    @Test
     @DisplayName("addFrameListener 透传到底层 + 收包侧三条契约：包内多帧、监听器异常隔离、满包截断")
     void frameListenerReceivesInboundFrame() throws IOException {
         // 先注入观察者：收包线程每轮循环开头重读这个 volatile 字段，所以第二个及以后

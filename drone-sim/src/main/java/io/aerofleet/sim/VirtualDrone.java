@@ -42,6 +42,7 @@ import io.aerofleet.mavlink.messages.MeshHeartbeatMsg;
 import io.aerofleet.mavlink.messages.MeshRouteRequestMsg;
 import io.aerofleet.mavlink.messages.MeshRouteReplyMsg;
 import io.aerofleet.mavlink.messages.MeshRouteErrorMsg;
+import io.aerofleet.mavlink.messages.MeshPayloadMsg;
 import io.aerofleet.mavlink.enums.ScanMode;
 import io.aerofleet.mavlink.security.MavlinkSigner;
 import io.aerofleet.mavlink.security.SigningKeyManager;
@@ -779,6 +780,8 @@ public final class VirtualDrone implements AutoCloseable {
                         meshRouter.onRouteReply(mrp, meshSrcAddr, meshRssi, frame.getSystemId());
                     } else if (msg instanceof MeshRouteErrorMsg mer) {
                         meshRouter.onRouteError(mer, meshSrcAddr, frame.getSystemId());
+                    } else if (msg instanceof MeshPayloadMsg mp) {
+                        meshRouter.onMeshPayload(mp, meshSrcAddr, meshRssi);
                     }
                 }
                 // M6 移动基站载荷消息分发（msgId 30036-30038，FR-CT-05 / FR-TERM-06 / FR-HO-03）
@@ -3322,6 +3325,15 @@ public final class VirtualDrone implements AutoCloseable {
 
     public UdpMavlinkTransport transport() {
         return transport;
+    }
+
+    /**
+     * 注册本机为目标的 MESH_PAYLOAD 业务载荷监听器；mesh 未开启时忽略。
+     */
+    public void addMeshPayloadListener(java.util.function.Consumer<MeshPayloadMsg> listener) {
+        if (meshRouter != null) {
+            meshRouter.addPayloadListener(listener);
+        }
     }
 
     // ------------------------------------------------------------------

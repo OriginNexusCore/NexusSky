@@ -3,6 +3,7 @@ package io.aerofleet.sim.mesh;
 import io.aerofleet.mavlink.MavlinkFrame;
 import io.aerofleet.mavlink.messages.MeshHeartbeatMsg;
 import io.aerofleet.mavlink.messages.MeshNeighborTableMsg;
+import io.aerofleet.mavlink.messages.MeshPayloadMsg;
 import io.aerofleet.mavlink.messages.MeshRouteErrorMsg;
 import io.aerofleet.mavlink.messages.MeshRouteReplyMsg;
 import io.aerofleet.mavlink.messages.MeshRouteRequestMsg;
@@ -76,6 +77,14 @@ public final class MeshRouter implements AutoCloseable {
     private final RreqCache rreqCache;
     private final AtomicInteger broadcastIdSeq = new AtomicInteger(0);
     private final AtomicInteger frameSeq = new AtomicInteger(0);
+    private final AtomicInteger payloadIdSeq = new AtomicInteger(0);
+
+    /** 已处理过的 MESH_PAYLOAD：key=(sourceSysid<<16)|payloadId，value=首次处理时间。 */
+    private final ConcurrentHashMap<Long, Long> seenPayloads = new ConcurrentHashMap<>();
+    /** 本机为终点的业务载荷接收者（上层按 payloadType 自行解码应用字节）。 */
+    private final java.util.concurrent.CopyOnWriteArrayList<Consumer<MeshPayloadMsg>> payloadListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final long PAYLOAD_DEDUP_TTL_MS = 60_000L;
 
     // ===== 周期驱动时间戳 =====
     private volatile long lastHelloSentMs = 0;
@@ -271,6 +280,7 @@ public final class MeshRouter implements AutoCloseable {
         routes.cleanupExpired(nowMs);
         // P1-fix(Major 6): pendingSends 过期清理（TTL=30s）
         cleanupExpiredPendingSends(nowMs);
+        cleanupExpiredPayloadSeen(nowMs);
     }
 
     // ------------------------------------------------------------------
@@ -393,11 +403,10 @@ public final class MeshRouter implements AutoCloseable {
         // 查路由表
         RouteEntry route = routes.lookup(targetSysid);
         if (route != null) {
-            // 有有效路由：按 nextHop 转发
+            // 有有效路由：把业务字节封成 MESH_PAYLOAD 发往真实 nextHop
             NeighborEntry nextHop = neighbors.get(route.nextHop);
             if (nextHop != null) {
-                // 实际数据转发由上层（VirtualDrone）处理，这里只返回 SENT
-                return SendResult.SENT;
+                return sendPayload(targetSysid, payload, nextHop);
             }
         }
         // 暂时不可达：缓存数据，不发起 RREQ
@@ -405,11 +414,101 @@ public final class MeshRouter implements AutoCloseable {
             enqueuePendingSend(targetSysid, payload, now);
             return SendResult.DROPPED_NO_ROUTE;
         }
-        // 无路由：发起 RREQ
-        initiateRreq(targetSysid, now);
-        // 缓存数据发送需求
+        // 无路由：先缓存数据，再发起 RREQ。
+        // 不能把 enqueue 放在 initiateRreq 之后：在同步信道/快路径中 RREP 可能在
+        // initiateRreq 返回之前就到达，onRouteReply 会先 flush 队列，之后才入队的
+        // 载荷就永远没人发送（2026-12-27 的 MeshPayloadForwardingTest 实测）。
         enqueuePendingSend(targetSysid, payload, now);
+        initiateRreq(targetSysid, now);
         return SendResult.QUEUED_RREQ;
+    }
+
+    /**
+     * 注册本机业务载荷监听器（仅针对 targetSysid==self 的载荷；上层按 payloadType 解码）。
+     */
+    public void addPayloadListener(Consumer<MeshPayloadMsg> listener) {
+        if (listener != null) {
+            payloadListeners.add(listener);
+        }
+    }
+
+    /**
+     * 按路由发送负载荷：每个源 payloadId 唯一；初始 TTL=currentMaxHops，hopCount=0。
+     */
+    private SendResult sendPayload(int targetSysid, byte[] payload, NeighborEntry nextHop) {
+        int payloadId = payloadIdSeq.incrementAndGet() & 0xFFFF;
+        MeshPayloadMsg msg = new MeshPayloadMsg(
+                selfSysid, targetSysid, currentMaxHops, 0, payloadId, 0, payload);
+        seenPayloads.put(payloadKey(selfSysid, payloadId), System.currentTimeMillis());
+        sendFrame(msg, nextHop.addr);
+        return SendResult.SENT;
+    }
+
+    private static long payloadKey(int sourceSysid, int payloadId) {
+        return ((long) (sourceSysid & 0xFF) << 16) | (payloadId & 0xFFFF);
+    }
+
+    private void cleanupExpiredPayloadSeen(long nowMs) {
+        for (Map.Entry<Long, Long> e : seenPayloads.entrySet()) {
+            if (nowMs - e.getValue() > PAYLOAD_DEDUP_TTL_MS) {
+                seenPayloads.remove(e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    /**
+     * 收到 MESH_PAYLOAD（msgId=30066）：
+     * <ul>
+     *   <li>同一 sourceSysid + payloadId 只处理一次（防多路径重复），TTL 60s；</li>
+     *   <li>targetSysid==self：交付给本机 payloadListeners；</li>
+     *   <li>否则按路由表的 nextHop 逐跳转发，TTL-1、hopCount+1，TTL 耗尽或超 MAX_HOPS 丢弃；</li>
+     *   <li>无路由：发起 RREQ，本帧不缓存（避免为每个中继帧引入无界队列）。</li>
+     * </ul>
+     */
+    public void onMeshPayload(MeshPayloadMsg msg, InetSocketAddress srcAddr, int rssiDbm) {
+        if (closed || msg == null) {
+            return;
+        }
+        if (msg.sourceSysid == selfSysid) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        cleanupExpiredPayloadSeen(now);
+        Long previous = seenPayloads.putIfAbsent(
+                payloadKey(msg.sourceSysid, msg.payloadId), now);
+        if (previous != null) {
+            return;
+        }
+        if (msg.targetSysid == selfSysid) {
+            SimLog.info("[mesh] payload delivered: src=" + msg.sourceSysid
+                    + " dst=" + selfSysid + " id=" + msg.payloadId
+                    + " type=" + msg.payloadType + " len=" + msg.payloadLen
+                    + " hops=" + msg.hopCount);
+            for (Consumer<MeshPayloadMsg> l : payloadListeners) {
+                try {
+                    l.accept(msg);
+                } catch (RuntimeException e) {
+                    SimLog.warn("[mesh] payload listener error: " + e.getMessage());
+                }
+            }
+            return;
+        }
+        if (msg.ttl <= 0 || msg.hopCount >= currentMaxHops) {
+            SimLog.warn("[mesh] payload dropped at hop limit: src=" + msg.sourceSysid
+                    + " dst=" + msg.targetSysid + " id=" + msg.payloadId
+                    + " ttl=" + msg.ttl + " hops=" + msg.hopCount);
+            return;
+        }
+        RouteEntry route = routes.lookup(msg.targetSysid);
+        NeighborEntry nextHop = route == null ? null : neighbors.get(route.nextHop);
+        if (nextHop == null) {
+            initiateRreq(msg.targetSysid, now);
+            return;
+        }
+        MeshPayloadMsg forwarded = new MeshPayloadMsg(
+                msg.sourceSysid, msg.targetSysid, msg.ttl - 1, msg.hopCount + 1,
+                msg.payloadId, msg.payloadType, msg.payload);
+        sendFrame(forwarded, nextHop.addr);
     }
 
     /**
@@ -515,13 +614,28 @@ public final class MeshRouter implements AutoCloseable {
                 forwardMetric, now, true);
         // 2) 若 self == msg.sourceSysid → 路由建立完成，从 pendingSends 取出缓存数据转发
         if (msg.sourceSysid == selfSysid) {
+            List<PendingSend> ready = new ArrayList<>();
             synchronized (pendingSends) {
-                pendingSends.removeIf(p -> p.targetSysid == msg.targetSysid);
+                java.util.Iterator<PendingSend> it = pendingSends.iterator();
+                while (it.hasNext()) {
+                    PendingSend p = it.next();
+                    if (p.targetSysid == msg.targetSysid) {
+                        ready.add(p);
+                        it.remove();
+                    }
+                }
             }
             consecutiveHealFailures.remove(msg.targetSysid);
             temporarilyUnreachable.remove(msg.targetSysid);
             SimLog.info("[mesh] route established to " + msg.targetSysid
                     + " via " + frameSysid + " metric=" + forwardMetric);
+            RouteEntry established = routes.lookup(msg.targetSysid);
+            NeighborEntry nextHop = established == null ? null : neighbors.get(established.nextHop);
+            if (nextHop != null) {
+                for (PendingSend pending : ready) {
+                    sendPayload(msg.targetSysid, pending.payload(), nextHop);
+                }
+            }
             return;
         }
         // 2a) 若 self == msg.targetSysid → 本节点就是 RREP 的回答者（RREQ 的目标）：
@@ -789,7 +903,7 @@ public final class MeshRouter implements AutoCloseable {
         }
         try {
             MavlinkFrame frame = msg.toFrame(selfSysid, 1, frameSeq.incrementAndGet() & 0xFF);
-            transport.send(frame);
+            transport.send(frame, dest);
         } catch (IOException e) {
             SimLog.warn("[mesh] send failed: " + e.getMessage());
         }
