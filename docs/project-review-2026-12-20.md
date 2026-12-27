@@ -138,6 +138,8 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 文档 | 极大量、很诚实、有边界声明；但多处过期/自相矛盾 | 需要小、准、可机器校验的当前口径 |
 | 商业/合规 | 定价/授权模块/合规上报/UOM/RID 代码在；真实 UOM 未验；计费 pending | 商业上仍需客户与合规外部输入 |
 
+> 2026-12-28 收尾备注：本表为 2026-12-20 基线。后续变化：M9 四端口已接线（§16）、一键应急失败路径/选机已修（§11/§5.6）、审计已加 `tenant_id`（§5.1/#457）、分区 CronJob 已入 Helm（默认关）、备份恢复已有 21.6 GiB 合成演练（§5.5/#477）、必过检查 41 项（§15）、Mesh 载荷转发已落地（§5.2/#470/#475）；其余以 §18 为准。
+
 ---
 
 ## 4. 值得保留与放大的优点
@@ -152,7 +154,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 
 ## 5. 主要风险与证据（按优先级）
 
-> 标记 **[本轮已修]** 的条目在 §6 有改动与验证；其余是**未修复**的存量风险，不是本轮引入。
+> 标记 **[本轮已修]** 的条目在 §6 有改动与验证；其余是**未修复**的存量风险，不是本轮引入。各条后续状态随批次同步（§9–§17）；2026-12-28 最终状态见 §18 收尾总表。
 
 ### 5.1 安全与多租户边界（最高优先级）
 
@@ -161,7 +163,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | Critical | 模拟器完全忽略 `target_system/target_component`；UDP 网关未学到路由时向所有已知地址泛发；一帧 ARM/RTL 会被全部模拟机一起执行 | `VirtualDrone.java` 的帧分发（修复前）；`UdpGateway.java:484-500` 的 `sendUnrouted` | **本轮已修模拟器寻址过滤**；网关泛发保留但接收方现在像真实固件一样只接目标帧 |
 | High | 租户 ADMIN 可改全局 MAVLink 签名密钥（只校验 ADMIN，不校验全局租户上下文） | `MavlinkSigningKeyController.java` 的 list/rotate/provisioning 端点 | **后续 P0 已修**：非全局上下文读写一律 403（含 list/provisioning）；已加回归用例 |
 | High | 监管 verify/activate/cancel/status 按全局 sysid 状态，无租户可见性校验；租户 OPERATOR 可操作别家机 | `RegulatorController.java:77-115,237-262` | **后续 P0 已修**：注入 DeviceRegistry，写/详情先 requireVisible（404），状态列表按租户过滤；已加 2 个用例 |
-| High | 审计日志只有 ADMIN 角色门，没有租户过滤；`audit_log` 表无 `tenant_id`；租户 ADMIN 可读全平台账号/IP/操作 | `AuditController.java:62-74`、`AuditService.java:172-180`、V21 schema | **后续 P0 已修（fail-closed）**：非全局上下文 403，租户 ADMIN 不再能读全表/校验链；`audit_log` 仍无 `tenant_id`，行级租户拆分未做 |
+| High | 审计日志只有 ADMIN 角色门，没有租户过滤；`audit_log` 表无 `tenant_id`；租户 ADMIN 可读全平台账号/IP/操作 | `AuditController.java:62-74`、`AuditService.java:172-180`、V21 schema | **后续 P0 已修（fail-closed）**：非全局上下文 403，租户 ADMIN 不再能读全表/校验链；`audit_log` 仍无 `tenant_id`，行级租户拆分未做。**2026-12-23 已补**（#457）：V52 给 `audit_log` 加 `tenant_id` + `(tenant_id,id)` 索引，租户 ADMIN 按租户作用域读；哈希链不含 tenant（历史行 NULL，新列不受哈希保护） |
 | High | API Key 的 `scopes`/`sysid` 字段只入上下文，未在授权决定中强制；设备 Key 可被当同租户 OPERATOR 使用 | `ApiKeyFilter.java:124-133`、`RoleInterceptor.java:131-138` | **后续 P0 已修**：scopes 在 `RoleInterceptor` 强制（role 之上的限制：空/`[]`/`*` 为历史 role-only；`read`、`write`、`drone:*`、`mission:write`、`ingest`；未知 scope 签发 400、已有未知 scope 403 fail-closed）；设备 Key 的 `sysid` 在 `DeviceRegistry.get/all` 可见性强制。历史自由文本 scopes 的 key 需迁移 |
 | High | `/edge/tasks`、`/fusion/{id}`、`/twin/state` 直接读全局内存表；`POST /edge/results` 可写任意 sysid | `EdgeCoordinationController.java:21-36`、`TwinController.java:30-44`、`EdgeCoordinationService.java:13,32-38` | **后续 P0 已修**：读写统一按 DeviceRegistry 的租户可见性过滤；外租户读写 404/空；已加 Edge/Twin 用例 |
 | High | `resolveTarget(0)` 在租户内无在线机时回落到部署级 defaultTargetSysid；`joystick` 又未做 `require(sysid)` | `DroneCommandService.java` `resolveTarget(0)`；`DroneController.java:130-152` | **本轮已修租户回落路径并补 `joystick require(sysid)`**；租户审计要求对所有 sysid 入口统一访问校验，仍建议后续抽公共 guard |
@@ -172,7 +174,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 
 ### 5.2 多机/通信/安全正确性
 
-- **Mesh 路由并不转发载荷**：`MeshRouter.sendTo` 只返 SENT，`forwardFrame` 空转，丢弃 dest；RREP/拓扑恒发组播地址（`MeshRouter.java` 相关方法、`UdpTransportAdapter.java`）。现有测试只证明路由表/SENT，不证明双跳载荷到达。**未修**。
+- **Mesh 路由并不转发载荷**：`MeshRouter.sendTo` 只返 SENT，`forwardFrame` 空转，丢弃 dest；RREP/拓扑恒发组播地址（`MeshRouter.java` 相关方法、`UdpTransportAdapter.java`）。现有测试只证明路由表/SENT，不证明双跳载荷到达。**2026-12-26 已修**：云端 `MESH_PAYLOAD`(30066) 逐目的地转发 + `POST /api/v1/mesh/payload`（#470）；无人机侧按路由逐跳转发（#475）。
 - **LoRa 重组只按 8-bit frameId，无 sender id**（`LoRaTransport.java`）——广播信道两节点同号会混片。**2026-12-25 已修**：分片头由 3 字节扩为 4 字节（`senderId|frameId|total|fragIndex`），`LoRaTransport.fragment/reassemble` 与 `LoRaMavlinkTransport` 均按 senderId 区分发送方，重组缓冲 key=(senderId<<8)|frameId；两个 `LoRaTransportAdapter` 同步线格式并校验 senderId。新增/更新用例覆盖两发送方首帧同 frameId 不混片。
 - **签名 timeStamp 非原子**（`MavlinkSigner.java`）心跳/REST/NTRIP 并发可得到相同/回退时间戳，重放校验可能拒绝合法帧。**已修（2026-12-23）**：`nextTimestamp` 改 `ConcurrentHashMap.compute` 原子取号；新增 8 线程 × 400 次并发用例断言无重复、无回退。
 - **NTRIP 重连不关闭旧连接**、**PendingAcks 同一 pending 挂两个 key 导致泄漏**（`NtripRtcmForwarder.java`、`PendingAcks.java`）。**已修（2026-12-23）**：NTRIP 重连/关停都在 finally 关闭旧 client（`close()` 先关连接再 interrupt，避免阻塞读等 30s 超时）；`PendingAcks.offer` 满足后 `removeEverywhere` 摘掉另一个 key 下的影子等待者，`discard` 顺带清理空 key。
@@ -197,6 +199,8 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - UI E2E/axe 覆盖面窄；UI Audit 脚本会吞掉 `gotoView` 失败并测上一视图（`gcs-web/scripts/ui-audit.mjs:113-116`）。
 - 文档与默认值不一致：workbench IA 说首次默认调度，代码 `useUI.js` 默认 control→pilot；README 850+ 行仍有旧口径（已修计数，不等于全部文档已对齐）。
 
+（2026-12-28 复核：裸 `fetch` 只剩 `RocPanel.jsx`、`SensingPanel.jsx`，其余已走 `api.js`；`WeatherLayerPanel` 已改走 `api.getEnvStatus/getEnvAlerts`、无硬编码坐标（仍 canvas 自绘）；`ui-audit.mjs:113-115` 仍 try/catch 吞 `gotoView` 失败；`useUI.js:81-83` 默认仍是 `control`，与 IA「默认调度」不一致；移动端侧栏未复核。）
+
 ### 5.4 发布 / 部署 / 可观测性
 
 | 发现 | 证据 | 状态 |
@@ -212,17 +216,17 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 
 ### 5.5 存储 / 合规 / 运营
 
-- `flight_log` 失败只入队或写 JSONL，DB 恢复后**没有自动回写**；容量文档却写“恢复后按 seq 幂等补写”（`FlightLogService.java:161-168,200-207,463-505`、`docs/capacity-planning.md:129`）。**未修**。
-- 分区默认关；切分区后漏建月分区会使整批写库失败并降级 JSONL，而写入接口仍可能 200；V51 索引非并发，切换须手工 `CONCURRENTLY`。**未修**。
-- 审计日志 `audit_log` 无 tenant、无分区，保留默认 0（永久）；多租户读面已在 §5.1。**未修**。
-- 备份 `backup.enabled=false` 默认；`docs/deployment-guide.md` 写每日全备/RPO≈24h/RTO<1h/季度演练，而 rollback runbook 写“无备份窗口、无 PITR、待演练”。**后续 P0 部分已修**：Helm 内置 PG 的备份默认改 `true`（仅 `builtin.enabled=true` 渲染；外部 PG 仍归平台），并统一口径为“RPO≈24h / RTO<1h 是目标、不是实测；无 PITR、生产体量待演练”。**生产恢复演练仍未完成**，不得承诺 RTO/RPO。
+- `flight_log` 失败只入队或写 JSONL，DB 恢复后**没有自动回写**；容量文档却写“恢复后按 seq 幂等补写”（`FlightLogService.java:161-168,200-207,463-505`、`docs/capacity-planning.md:129`）。**2026-12-23 已修**（#457）：`FlightLogReplayJob`（默认每 60s）调 `FlightLogService.replayPendingJsonl()`，按 V42 `(tenant_id,sysid,seq)` 唯一索引与 `.replay-state.json` 幂等回补。
+- 分区默认关；切分区后漏建月分区会使整批写库失败并降级 JSONL，而写入接口仍可能 200；V51 索引非并发，切换须手工 `CONCURRENTLY`。**2026-12-23 部分已修**（#457）：`FlightLogService.java:244-270` 识别 `no partition of relation` → `reason="no-partition"` 告警；Helm 新增 `flight-log-partitions-cronjob.yaml` 每日 `ensure_flight_log_partitions(lookahead)`（仅 `database.partitioning.enabled=true`，默认仍 false）；分区切换仍需维护窗口，V51 索引仍手工 `CONCURRENTLY`。
+- 审计日志 `audit_log` 无 tenant、无分区，保留默认 0（永久）；多租户读面已在 §5.1。**2026-12-23 部分已修**（#457）：V52 增 `tenant_id` 与 `(tenant_id,id)` 索引（哈希链不含 tenant）；分区与保留策略仍未做。
+- 备份 `backup.enabled=false` 默认；`docs/deployment-guide.md` 写每日全备/RPO≈24h/RTO<1h/季度演练，而 rollback runbook 写“无备份窗口、无 PITR、待演练”。**后续 P0 部分已修**：Helm 内置 PG 的备份默认改 `true`（仅 `builtin.enabled=true` 渲染；外部 PG 仍归平台），并统一口径为“RPO≈24h / RTO<1h 是目标、不是实测；无 PITR、生产体量待演练”。**生产恢复演练仍未完成**，不得承诺 RTO/RPO。**2026-12-27**：合成 21.6 GiB / 97.2M 行（生产完整索引集）演练通过（dump 7.2 min / restore 38.6 min / 校验一致，#477；见 `docs/capacity-planning.md` §6、`docs/rollback-runbook.md` §6）；仍为合成库机制值，生产体量未测，PITR 未配置。
 - `maxApiCallsPerDay` 为进程内计数，重启归零、多副本各算一份；不能当账单/计费凭证（`LicenseQuota.java`）。**未修**。
 - 计量/定价有面板与台账，但**计费本体（定价/发票）pending**（`docs/stage-facts.json:126-135`）。
-- 备份/恢复、PITR、多实例调度锁（用于 CronJob/冷归档）等生产能力没有实测证据。
+- 备份/恢复、PITR、多实例调度锁（用于 CronJob/冷归档）等生产能力没有实测证据。**2026-12-27 部分已补**：备份/恢复已有 2.25 GB 与 21.6 GiB 两档合成演练（#477）；PITR、多实例调度锁、生产体量 RTO 仍没有。
 
 ### 5.6 AI/编排/调度（“别被演示骗了”）
 
-- **M9 应急编排**：引擎默认 `false`（`application.properties:266`）；开启后 `EmergencyOrchEngineService` 的四个集成端口仍为 null，位置审批/载荷日志不闭环；所以“全流程闭环”不能成立。**未修**。
+- **M9 应急编排**：引擎默认 `false`（`application.properties:266`）；开启后 `EmergencyOrchEngineService` 的四个集成端口仍为 null，位置审批/载荷日志不闭环；所以“全流程闭环”不能成立。**2026-12-26 已修四端口**（#471，§16：`EmergencyOrchEngineService` 7 参构造器注入 Cloud*Integration；`engine-enabled` 仍默认 false，数据源为仿真遥测快照）；位置审批/载荷日志与真机链路仍不闭环（真机按用户要求不做）。
 - **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**2026-12-22 已修**：编排启动失败现进入 FAILED 终态、不再进入 EXECUTING 或记录“plan -1 started”；`autoDeploy` 改为只取 `DeviceRegistry.all()` 中当前租户可见的在线设备，按 sysid 取前预设数量；无在线可见设备转 FAILED 并记录原因、不启动编排，少于预设时按实际可用数量降级部署并记录降级。**2026-12-25 已修**：选机改为「电量 ≥20%（未知电量不排除）→ 距事发点距离 → 电量降序 → sysid」，位置未知（NaN）排最后；全部低于门限时按电量降序降级使用。新增 4 例。
 - **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数。**2026-12-23 已修剩余**：`assignTask`/`assignTasks`（GA 与贪心）统一跳过 `online=false`，无在线机返回失败“无在线无人机”；`scoreDrone` 能力分改用 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载，离线为 0）。
 - **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**已修（2026-12-23）**：切线被 clamp 时按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样，起止切点都落在两段直线上；新增 5m 短边 + R=10m 用例。
@@ -276,6 +280,8 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 6. 修 Mesh 真正转发/单播 RREP、LoRa sender id、签名 timestamp 原子性、NTRIP/重连和 PendingAcks 清理；给双跳端到端载荷测试。
 7. 修 M9 失败路径、OneClick 假成功、调度 retry/离线过滤、M11 圆弧；把“一键应急”状态机加可验收的事后对账。
 8. 存储：flight_log 回写/补写对账；分区开关与缺分区告警；审计保留；备份恢复演练；多实例 leader lock。
+
+> 2026-12-28 收尾：以上 P0/P1 中可在仓库内落地的项已全部处理或标注（见 §9–§18）；仍未闭合只剩生产体量 RTO/PITR/多实例锁、真实值班平台、蜂窝逐机遥测帧、真机 T1 与前端 UX 小项。
 
 ### P2 — 试点后按客户价值
 
@@ -418,3 +424,21 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
   - 蜂窝（CELLULAR）当前无逐机链路质量遥测帧（CellTowerStatusMsg 是基站侧容量数据），继续占位——诚实标注，不编造。
 - **新增测试**：LinkQualityMonitorMeasuredTest 7 例（RSSI 覆盖/延迟带宽换算/不可见不采样/过期回退/移除清理/两种归一化计分）。
 - **仍未闭合**：蜂窝链路实测指标（需机载蜂窝模组遥测帧）；真机链路验证（按用户要求不做）。
+
+## 18. 收尾状态总表（2026-12-28）
+
+截至本日，§5–§13 中可在仓库内验证的项已全部关闭或标注「部分」；不再以「未修」指代已合并的修复。仍真实未闭合的边界：
+
+| 项 | 现状 | 证据 |
+|---|---|---|
+| 生产体量 RTO / PITR | 只有合成演练（2.25 GB、21.6 GiB），PITR 未配置 | `docs/capacity-planning.md` §6、`docs/rollback-runbook.md` §6 |
+| 多实例调度锁 | 未做 | §5.5 |
+| 分区表生产切换 | 蓝图 + 维护窗口 runbook（1M 行演练：切换 0.20 s / 回滚 0.17 s）；默认关，需停写窗口 | `deploy/postgres/flight_log_partitioning.sql`、`docs/rollback-runbook.md` §10 |
+| 真实值班平台 / UOM / ONVIF / 机巢 | 未联调 | §0 |
+| 蜂窝逐机遥测帧 | 仍占位；mesh/卫星已接实测（#472） | §17 |
+| 真机 T1 | 0 项（按用户要求不做） | §1.2 |
+| 计费 / 发票 | pending | `docs/stage-facts.json` |
+| 前端 UX 小项 | `RocPanel`/`SensingPanel` 裸 fetch、`ui-audit` 吞 `gotoView` 失败、`useUI` 默认 `control` | §5.3（2026-12-28 复核） |
+| `check-release-config.py` | 仍只部分校验 | §5.4 |
+
+已完成并合并的收口批次：§9（权限/发布 P0）、§10–§13（失败路径/通信/调度/M11/CV）、§14（CV 真值 id）、§15（发布 runbook + 41 必过检查）、§16（M9 四端口）、§17（通信质量实测）；另 #457（JSONL 自动回补 + 审计 `tenant_id`）、#462、#464（LoRa sender id + 一键应急选机）、#465（NTRIP 关停竞态）、#470/#475（Mesh 载荷逐跳转发）、#474（发布链三处断点）、#477（21.6 GiB 备份演练）。
