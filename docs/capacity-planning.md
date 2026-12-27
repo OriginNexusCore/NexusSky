@@ -155,18 +155,48 @@ UDP/TCP 接收 → 解析/校验/签名 → 有界内存队列(RingBuffer)
 9. 批量导入后 `ANALYZE`，否则查询退化（实测 8.2 s → 1.33 s）；
 10. 合规留存：按租户配置归档，审计表只增不改。
 
-## 6. 备份恢复容量（2.25 GB 合成库实测）
+## 6. 备份恢复容量（合成库实测：2.25 GB 与 21.6 GiB 两档）
+
+### 6.1 小样本（2.25 GB / 10.8M 行，2 个二级索引）
 
 | 操作 | 实测 | 产物 |
 |---|---|---|
 | `pg_dump -Fc` | 46.2 s | 355 MB（1.1 GB 重复 md5 场景为 25.3 MB，压缩率取决于数据） |
 | `pg_restore` | 83.3 s | 10,800,000 行 / 2253 MB，行数与体积一致 |
 
-资源建议：预留 **2–3× 库大小** 的磁盘（dump + 恢复副本 + WAL/膨胀）；
+### 6.2 大样本（21.6 GiB / 97.2M 行，生产完整索引集，2026-12-27）
+
+专用 PG 15.20 容器（`postgres:15-alpine`，`--shm-size=1g`，**未调优**默认配置），
+按生产当前索引集（V18 + V42 + V51：PK + 4 个普通索引 + 1 个唯一索引）建表，
+灌 9 场 × 1080 万行（1200 架 × 10Hz × 900s，`show-01…09`，`seq` 跨场递增），
+`pg_dump -Fc -Z6`（与 `scripts/backup/pg-backup.sh` 同一命令）→ 恢复到新库 → 校验。
+
+| 操作 | 实测 | 产物 |
+|---|---|---|
+| 灌入 9 场 | 103.5–197.5 s/场（54.7k–104.3k 行/s），累计约 20.9 min | 97,200,000 行 / 21.58 GiB（heap 14 GiB + 索引 ~7.6 GiB） |
+| `ANALYZE` | 4.4 s | — |
+| `pg_dump -Fc -Z6` | 429.2 s（7.2 min） | 1.57 GiB（约为表体积的 7%） |
+| `pg_restore` | 2315.5 s（38.6 min） | 恢复后库 22 GiB |
+| 校验 | 两库 `count(*)=97,200,000`、`min/max(timestamp)=2026-12-01 00:00:00+00 / 02:14:59+00`、`sum(id)=4723920048600000` 完全一致 | — |
+
+**每 GiB 系数与非线性警告**：
+
+| 指标 | 2.25 GB 档（3 索引） | 21.6 GiB 档（6 索引） |
+|---|---|---|
+| dump | 20.5 s/GiB | **19.9 s/GiB**（线性） |
+| restore | 37 s/GiB | **107 s/GiB**（约 2.9× 恶化） |
+
+`pg_restore` 不是线性的：单线程恢复 + 索引重建（默认 `maintenance_work_mem=64 MB` 会外部排序）随体积变差。
+**不要用 2.25 GB 的 37 s/GiB 外推生产**；保守估算用 21.6 GiB 档的 ~107 s/GiB（未调优默认配置）并留 3× 余量。
+可优化方向（**未实测**）：`pg_restore -j N` 并行恢复、调大 `maintenance_work_mem`、
+恢复完成后再建索引（`CREATE INDEX CONCURRENTLY`）。
+
+资源建议：灌 21.6 GiB 表 + dump + 恢复副本 + WAL 峰值约占 Docker 磁盘 ~46 GB（约 2–3× 库大小）；
 内存够 PG `shared_buffers`/`maintenance_work_mem` 工作集即可。
 Docker 默认 `/dev/shm` 64 MB 会让并行 VACUUM 失败
 （`could not resize shared memory segment ... No space left on device`）——生产容器需加大 `shm_size`。
-本数字是合成库机制值，**不是生产 RTO**；给生产库规模与日增量后可等体量复测。
+演练容器/镜像已清理；Docker 的 `docker_data.vhdx` 文件不会自动缩小（需在 Docker Desktop 里压缩虚拟盘或重启 WSL 回收）。
+以上为合成库机制值，**不是生产 RTO 承诺**；生产需按真实库规模、硬件与备份策略复测。
 
 ## 7. 写入侧闭环与已知缺口（诚实标注）
 
