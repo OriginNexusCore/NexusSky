@@ -1,5 +1,24 @@
 # NexusSky 变更日志
 
+## [Unreleased] — docs/ci: 决策项 2A/4D/5A/6A 收口（调度契约文档化 + 变异门 PR 路径触发 + 场景模板复核 + citytwin 口径）
+
+2026-12-29 决策项收口（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.10）：
+
+- **2A 调度 200+false（保留宽容语义，文档化）**：`DELETE /scheduling/tasks/{id}` 与
+  `POST /scheduling/tasks/{id}/start|complete|fail|retry` 对「任务不存在」与「他租户任务」统一 200 + 布尔
+  false（不区分、不泄露存在性），不改 404；契约写进 `docs/api-reference.md` 调度节。
+- **4D 变异门 PR 路径触发**：`.github/workflows/ci.yml` 新增 `mutation-scope` 前置 job——PR 只在差异触及
+  `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/`、`cloud-backend/src/test/`、
+  `pom.xml` / `cloud-backend/pom.xml`、基线 JSON、`scripts/check-mutation-baseline.py`、`ci.yml` 时跑
+  `mutation-gate`；push / tag（master）一律全量跑。跳过时报告 skipped（对必需检查视同通过），不卡合并。
+  说明写进 `docs/mutation-testing.md`。
+- **5A 场景模板 OBSERVER 复核订正**：原 §7.5 记录「scenario 模板当前 OBSERVER 即可改」不成立——写面
+  （`create` / `update` / `delete`）均有方法级 `@RequireRole(ADMIN)`（`RoleInterceptor` 方法级覆盖类级）
+  ⇒ 写面本就 ADMIN-only；无需改动，§7.5 条目已订正移除。
+- **6A city-twin 标绘 = 指挥中心共享图层**：`SituationMarker` 无租户字段，全体指挥中心共享同一张态势
+  标绘图（读 OBSERVER / 写 OPERATOR），不做租户归属；写进 `docs/api-reference.md` 标绘节与 §7.5。
+- **计数**：无测试改动，Java 6912 / cloud-backend 4613 不变；CHANGELOG 小节 391→392。
+
 ## [Unreleased] — fix(orch): 暂停原因按事件落库 + 重叠应急不误恢复（决策 1B）
 
 2026-12-29 决策 1B 落地（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.9），收口 §7.6 遗留的
@@ -4953,7 +4972,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-29 共有 391 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-29 共有 392 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5445,7 +5464,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 391 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 392 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
