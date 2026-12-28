@@ -103,9 +103,11 @@ CI 里对应 job `mutation-gate`（**硬门禁**，两个包各跑各的、各�
 
 > **2026-12-29 决策 4D：PR 按路径触发**。两个包合计 ~47 分钟占满 PR 墙钟。`ci.yml` 新增
 > `mutation-scope` 前置 job：**PR** 只在差异触及变异门相关路径时才跑 `mutation-gate`——相关路径 =
-> `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/` 主码、**全部**
-> `cloud-backend/src/test/`（跨包测试同样能杀死 security 变异体）、`cloud-backend/pom.xml`、根 `pom.xml`、
-> 两份基线 JSON、`scripts/check-mutation-baseline.py`、`.github/workflows/ci.yml` 自身；
+> `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/` 主码、这两个包自己的
+> 测试（`cloud-backend/src/test/java/io/aerofleet/cloud/{security,surveillance}/`——PIT 的
+> `targetTests` 就只配了 `io.aerofleet.cloud.security.*` / `surveillance.*`，别包测试不进 PIT 不参与）、
+> `cloud-backend/pom.xml`、根 `pom.xml`、两份基线 JSON、`scripts/check-mutation-baseline.py`、
+> `scripts/ci-mvn-retry.sh`、`.github/workflows/ci.yml` 自身；
 > **push / tag（master）一律全量跑**，守住合并后的基线棘轮。跳过时 `mutation-gate` 报告为 skipped
 > （对必需检查视同通过），不卡合并；PR 的常规 surefire 测试仍全量跑。
 

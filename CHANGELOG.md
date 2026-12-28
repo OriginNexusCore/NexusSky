@@ -8,9 +8,10 @@
   `POST /scheduling/tasks/{id}/start|complete|fail|retry` 对「任务不存在」与「他租户任务」统一 200 + 布尔
   false（不区分、不泄露存在性），不改 404；契约写进 `docs/api-reference.md` 调度节。
 - **4D 变异门 PR 路径触发**：`.github/workflows/ci.yml` 新增 `mutation-scope` 前置 job——PR 只在差异触及
-  `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/`、`cloud-backend/src/test/`、
-  `pom.xml` / `cloud-backend/pom.xml`、基线 JSON、`scripts/check-mutation-baseline.py`、`ci.yml` 时跑
-  `mutation-gate`；push / tag（master）一律全量跑。跳过时报告 skipped（对必需检查视同通过），不卡合并。
+  `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/`、同两包测试
+  （`cloud-backend/src/test/java/io/aerofleet/cloud/{security,surveillance}/`，PIT `targetTests` 只跑这两包）、
+  `pom.xml` / `cloud-backend/pom.xml`、基线 JSON、`scripts/check-mutation-baseline.py`、`scripts/ci-mvn-retry.sh`、
+  `ci.yml` 时跑 `mutation-gate`；push / tag（master）一律全量跑。跳过时报告 skipped（对必需检查视同通过）。
   说明写进 `docs/mutation-testing.md`。
 - **5A 场景模板 OBSERVER 复核订正**：原 §7.5 记录「scenario 模板当前 OBSERVER 即可改」不成立——写面
   （`create` / `update` / `delete`）均有方法级 `@RequireRole(ADMIN)`（`RoleInterceptor` 方法级覆盖类级）

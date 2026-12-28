@@ -1944,8 +1944,8 @@ jobs:
   # ── 变异门作用域判定（2026-12-29 决策 4D）─────────────────────────────
   # PIT（security + surveillance 两个包）合计占 ~47 分钟，是 PR 墙钟的大头。PR 只在
   # 差异触及变异门相关路径时才跑 mutation-gate；push / tag（master）一律全量跑，守住
-  # 合并后的基线棘轮。相关路径 = 两个被变异包的主码与全部 cloud-backend 测试（跨包测试
-  # 也能杀死 security 变异体）、pom（profile/依赖）、基线 JSON、判分脚本、ci.yml 自身。
+  # 合并后的基线棘轮。相关路径 = 两个被变异包（PIT targetTests 只跑这两包）的主码与
+  # 测试、pom（profile/依赖）、基线 JSON、判分脚本、ci-mvn-retry.sh、ci.yml 自身。
   # 跳过时 mutation-gate 的检查报告为 skipped（对必需检查视同通过），不卡合并。
   mutation-scope:
     name: Mutation gate scope (PR path filter)
@@ -1968,7 +1968,7 @@ jobs:
           git diff --name-only \
             "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
             > /tmp/mutation-changed.txt
-          if grep -Eq '^(cloud-backend/src/main/java/io/aerofleet/cloud/(security|surveillance)/|cloud-backend/src/test/|cloud-backend/pom\.xml|pom\.xml|scripts/mutation-baseline(-surveillance)?\.json|scripts/check-mutation-baseline\.py|\.github/workflows/ci\.yml)' /tmp/mutation-changed.txt; then
+          if grep -Eq '^(cloud-backend/src/main/java/io/aerofleet/cloud/(security|surveillance)/|cloud-backend/src/test/java/io/aerofleet/cloud/(security|surveillance)/|cloud-backend/pom\.xml|pom\.xml|scripts/mutation-baseline(-surveillance)?\.json|scripts/check-mutation-baseline\.py|scripts/ci-mvn-retry\.sh|\.github/workflows/ci\.yml)' /tmp/mutation-changed.txt; then
             echo "差异触及变异门相关路径：全量跑"
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else

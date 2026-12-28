@@ -315,10 +315,11 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
   false**（不区分、不泄露存在性），不改 404。契约写进 `docs/api-reference.md` 调度节（跨租户 / 不存在的
   宽容语义）。
 - **4D 变异门 PR 路径触发**：`ci.yml` 新增 `mutation-scope` 前置 job——PR 只在差异触及
-  `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/`、`cloud-backend/src/test/`、
-  `pom.xml` / `cloud-backend/pom.xml`、基线 JSON、`scripts/check-mutation-baseline.py`、`ci.yml` 时跑
-  `mutation-gate`；push / tag（master）一律全量跑。跳过时报告 skipped（对必需检查视同通过），不卡合并。
-  说明写进 `docs/mutation-testing.md`。
+  `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/`、同两包测试
+  （`cloud-backend/src/test/java/io/aerofleet/cloud/{security,surveillance}/`——PIT `targetTests` 只跑这两包）、
+  `pom.xml` / `cloud-backend/pom.xml`、基线 JSON、`scripts/check-mutation-baseline.py`、`scripts/ci-mvn-retry.sh`、
+  `ci.yml` 时跑 `mutation-gate`；push / tag（master）一律全量跑。跳过时报告 skipped（对必需检查视同通过），
+  不卡合并。说明写进 `docs/mutation-testing.md`。
 - **5A 场景模板 OBSERVER 复核订正**：原 §7.5 记录「scenario 模板当前 OBSERVER 即可改」不成立——写面
   （`create` / `update` / `delete`）均有方法级 `@RequireRole(ADMIN)`，`RoleInterceptor` 按「方法级覆盖类级」
   解析 ⇒ 写面本就 ADMIN-only；无需改动（§7.5 条目已订正移除）。
