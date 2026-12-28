@@ -260,3 +260,33 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
 `visible()` 模式过滤。清单：Mesh 拓扑、卫星链路（链路状态 / 过顶计划 / 路由决策）、应急通信、通信质量 /
 切换建议 / 失联名单、离线报警缓存、空地协同态势、台账（drone-status / link-quality / env*）、维护预测与
 计划、video-fusion feeds、celltower 切换。§7.4 已核过过滤的端点不重复立项。
+
+### 7.8 PR-D：遥测派生读面逐面核验与收口（2026-12-29 完成）
+
+§7.7 立项的 PR-D 已逐面核验。七处读面无租户过滤，本批统一按 `TenantVisibilityGuard.isVisible`（口径-6）
+过滤——租户域只见自己可见设备；链路 / 切换 / 路径两端任一不可见即整条隐藏；无注册表时租户域 fail-closed、
+全局域不变。三处核验已过滤无需改（台账 / 维护 / video-fusion）。
+
+| 读面 | 端点 / 方法 | 落点与结论 |
+|---|---|---|
+| Mesh 拓扑 | `GET /mesh/topology`、`/topology/{sysid}`、`/neighbors/{sysid}`、`/routes/{sysid}`、`/links` | `MeshTopologyService` 注入 `DeviceRegistry`：`getAllSnapshots` / `getSnapshot`（邻居列表）/ `getAllLinks`（两端）/ `deriveRoutes` 图（节点与邻接边）过滤。**已修** |
+| 基站拓扑 | `GET /celltowers`、`/handovers`（`/celltowers/{sysid}`、`/{sysid}/terminals` 由路径 sysid 拦截器守卫） | `CellTowerTopologyService` 注入注册表：`getAllSnapshots` / `getHandoverHistory`（from/to 两端）过滤。**已修** |
+| 灾害通信 | `GET /disaster/clusters`、`/qos`、`/links` | `DisasterCommService` 注入注册表：簇头不可见整簇隐藏 + 成员过滤（count 同步）/ QoS 与桥接两端都可见才保留。**已修** |
+| 通信质量 / 建议 / 失联 | `GET /comm-adapt/quality/fleet`、`/recommendations`、`/topology`（`failedDrones`）；per-sysid 端点已由拦截器 + `registry.get` 守卫 | `CommSituationController` 逐条 `TenantVisibilityGuard.isVisible`。**已修** |
+| 卫星链路 | `GET /sat-link/routes`（`/status`、`/passes` 以 satId 为键、无设备归属 → 公共基础设施态势，不过滤） | `SatLinkMonitorService` 注入注册表：路由决策记录 `reporterSysid`，按上报节点与 `pathNodes` 中**已登记设备**的可见性过滤（HAPS / 卫星等非设备编号不参与）；无注册表租户域 fail-closed。`SatLinkPusher` 路由决策改按上报节点归属定向投递（帧内 `routeDecisions[].sysid`）。**已修** |
+| 空地协同 | `GET /air-ground/situation`（协同任务列表）、`/evaluate/{id}`、`/report/{id}`（`fuseAirGroundSituation` 的设备 / 报警事件源已是租户过滤） | `AirGroundCoordinationService`：`listCoordinationRecords` / `getCoordinationRecord` / `evaluateCoordination` / `summarizeCoordination` / `getCoordinationReport` 按关联报警事件 `tenantId` 过滤（未归属历史记录仅全局域可见）。**已修** |
+| 离线报警缓存 | `POST /offline-alarm/batch-upload`、`GET /pending`、`/cache-stats`、`POST /flush`、`POST /edge-ai/trigger` | 决策 7B 同批落地：`OfflineAlarmEvent` 增 `tenantId`（batch-upload / 边缘 AI 触发按 `TenantContext.getWritableTenantId()` 归属）；`getPendingAlarms` / `pendingCount` / `getCacheStats` / `flushToStore` 按租户域过滤，flush 只刷本租户事件并把事件租户带进 `AlarmEvent`。**已修** |
+| 台账（drone-status / link-quality / env-weather / env-payload） | `GET /ledger/*` | 已按 `TenantContext.getEffectiveTenantId()` 过滤（`historyOf(tenant)`；NO_ACCESS 哨兵查不到任何行）。**核验通过，无需改** |
+| 维护预测与计划 | `/api/v1/maintenance/records`（GET/POST/PUT）、`/predictions`、`/predictions/{sysid}`、`/schedule` | 列表按 `visibilityGuard.isVisible` 过滤；path sysid 由拦截器守卫。**核验通过，无需改** |
+| video-fusion | `/surveillance/streams`、`/drone/feeds`、`/recording*` | `listDevices()` / `deviceRegistry.all()` 已租户过滤；录制登记簿 `Recording.tenantId` 可见性已过滤。**核验通过，无需改** |
+
+**遗留（本批未修，另立项 PR-E）**：`MeshTopologyPusher` / `CellTowerPusher` 的帧结构（嵌套
+`snapshot.nodes/towers` + 事件用 `from`/`to`）使 `tryBroadcastByDeviceOwner` 的分区器（只认顶层 list 的
+`sysid` 字段）恒返回 false → 实际退回 `broadcastPublicInfra` 全员广播含全租户 sysid 的帧——与"已按归属
+定向投递"的声明不符（REST 读面已由本批修好）。`DisasterCommPusher` 的分簇 / QoS 帧同样整帧走公共通道
+（含 sysid），且 `linkBridges` 无写入方（恒空）。WS 推送租户化需要按键 / 按端归属分区（事件两端跨租户时
+对两端都隐藏），另立 PR-E。
+
+**测试**：`TelemetryReadSurfaceVisibilityTest`（7：Mesh / CellTower / DisasterComm / SatLink 各自租户过滤
++ 无注册表 fail-closed）、`CommSituationTenantVisibilityTest`（4）、`AirGroundCoordinationTenantVisibilityTest`（2）、
+`OfflineAlarmTenantIsolationTest`（5）。

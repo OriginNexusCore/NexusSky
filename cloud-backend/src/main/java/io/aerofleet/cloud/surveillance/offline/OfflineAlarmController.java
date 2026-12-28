@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantContext;
 
 /**
  * 安防设备离线自治 REST API。
@@ -96,6 +97,8 @@ public class OfflineAlarmController {
 
         int accepted = 0;
         int rejected = 0;
+        // 2026-12-28 决策 7B：离线报警按上传调用者的可写租户归属（NO_ACCESS 归一为 null=未归属）
+        Integer tenantId = TenantContext.getWritableTenantId();
         for (JsonNode item : body) {
             String deviceId = item.path("deviceId").asText("");
             if (deviceId.isBlank()) {
@@ -114,7 +117,7 @@ public class OfflineAlarmController {
             long cachedAtMs = System.currentTimeMillis();
             OfflineAlarmCache.OfflineAlarmEvent event = new OfflineAlarmCache.OfflineAlarmEvent(
                     deviceId, deviceName, eventType, severity, description,
-                    lat, lon, alt, timestampMs, cachedAtMs);
+                    lat, lon, alt, timestampMs, cachedAtMs, tenantId);
             offlineAlarmCache.cacheAlarm(event);
             accepted++;
         }

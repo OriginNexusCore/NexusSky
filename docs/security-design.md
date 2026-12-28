@@ -447,9 +447,15 @@ SSE 的 `Authorization` 头问题（`EventSource` 带不了自定义头，故 pr
 - **二轮补丁（2026-12-27 H5–H8，详见 `decisions-2026-12-27-tenant-surface-hardening.md` §7）**：
   请求体设备引用扩到**全部以 `Sysid`/`Sysids` 结尾的字段**（反射门禁 `SysidBodyFieldCoverageTest`
   挡新增漏网）；巡检 / 喷洒 / 表演 / 调度任务、监控设备、报警联动规则按「未归属仅全局 / 按 id 404」收口；
-  机队级读面（健康、RID、锁定）过滤 + 机械清单测试 `TenantReadLeakInventoryTest`（遥测派生存储
-  [Mesh / 卫星链路 / 通信态势 / 离线报警 等] 仍登记为 PR-D 遗留）；编排 / 报警链的事件与副作用
-  按口径-7 作用域（紧急事件显式带租户、触发器暂停 / 恢复不越域、规则覆盖跨租户 404）。
+  机队级读面（健康、RID、锁定）过滤 + 机械清单测试 `TenantReadLeakInventoryTest`；编排 / 报警链的事件与
+  副作用按口径-7 作用域（紧急事件显式带租户、触发器暂停 / 恢复不越域、规则覆盖跨租户 404）。
+- **三轮（PR-D 遥测派生读面，2026-12-29，详见 `decisions-2026-12-27-tenant-surface-hardening.md` §7.8）**：
+  遥测派生的机队级读面逐面过滤——Mesh 拓扑（快照 / 邻居 / 链路 / 派生路由）、基站拓扑（快照 / 切换历史）、
+  灾害通信（簇 / QoS / 桥接）、通信态势（机队质量 / 切换建议 / 失联名单）、卫星链路路由决策（按上报节点 +
+  `pathNodes` 中已登记设备；sat 状态 / 过境计划属公共基础设施不参与）、空地协同（协同记录 / 评估 / 报告）；
+  离线报警缓存补租户归属（`OfflineAlarmEvent.tenantId`，读 / 刷按租户域，flush 带事件租户落 `AlarmEvent`）；
+  台账 / 维护预测与计划 / video-fusion 核验通过无需改。**遗留（PR-E）**：Mesh / CellTower / DisasterComm 的
+  WS 推送帧因嵌套结构与 `from`/`to` 事件使 `tryBroadcastByDeviceOwner` 分区器认不出归属，仍走公共通道。
 - 回归测试：`SysidVisibilityInterceptorTest`（规则 12 例 + 真实 MVC 拦截器链 6 例）、
   `TenantVisibilityGuardTest`、`SysidVisibilityBodyAdviceTest`、`TenantSurfaceChainTest`（链级：
   body/query sysid 404、列表过滤、资源 ID 归属、报警 upsert 409、ApiKey 豁免回归）、

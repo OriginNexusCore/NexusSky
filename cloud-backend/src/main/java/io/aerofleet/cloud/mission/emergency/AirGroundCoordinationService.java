@@ -7,6 +7,7 @@ import io.aerofleet.cloud.alarm.AlarmLinkageEngine;
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.surveillance.DeviceCapability;
 import io.aerofleet.cloud.surveillance.OnvifClient;
 import io.aerofleet.cloud.surveillance.RapidDeployService;
@@ -459,7 +460,7 @@ public class AirGroundCoordinationService {
      */
     public synchronized CoordinationEvaluation evaluateCoordination(String coordinationId) {
         CoordinationRecord record = coordinationRecords.get(coordinationId);
-        if (record == null) {
+        if (record == null || !isRecordVisible(record)) {
             log.warn("空地协同：评估失败，协同指挥不存在 coordinationId={}", coordinationId);
             return null;
         }
@@ -517,7 +518,7 @@ public class AirGroundCoordinationService {
      */
     public synchronized CoordinationReport summarizeCoordination(String coordinationId) {
         CoordinationRecord record = coordinationRecords.get(coordinationId);
-        if (record == null) {
+        if (record == null || !isRecordVisible(record)) {
             log.warn("空地协同：总结失败，协同指挥不存在 coordinationId={}", coordinationId);
             return null;
         }
@@ -574,9 +575,9 @@ public class AirGroundCoordinationService {
         if (record == null) {
             // 内存未命中（总结后清理 / 重启）：读穿归档——这正是本笔修掉的 404
             CoordinationRecord archived = readArchived(coordinationId);
-            return archived == null ? null : archived.getReport();
+            return archived == null || !isRecordVisible(archived) ? null : archived.getReport();
         }
-        return record.getReport();
+        return isRecordVisible(record) ? record.getReport() : null;
     }
 
     /** 读穿归档（未命中返回 null；坏行降级由实体层负责）。 */
@@ -603,20 +604,47 @@ public class AirGroundCoordinationService {
      */
     public CoordinationRecord getCoordinationRecord(String coordinationId) {
         CoordinationRecord record = coordinationRecords.get(coordinationId);
-        return record != null ? record : readArchived(coordinationId);
+        CoordinationRecord resolved = record != null ? record : readArchived(coordinationId);
+        return isRecordVisible(resolved) ? resolved : null;
     }
 
     /**
-     * 列出全部空地协同指挥记录，**最新的在前**。
+     * 列出调用者可见的空地协同指挥记录，**最新的在前**。
      * <p>
      * 给 {@code /situation} 的"协同任务"格用：那些记录本来就在本服务的
      * {@code coordinationRecords} 里，只是从前没有读口，前端那格于是永远显示"暂无协同任务"。
      * 面板只取前 5 条，这里不额外截断——截断口径留给展示层。
+     * <p>口径-7（2026-12-28 PR-D）：按关联报警事件的租户归属过滤，租户只看到自己的协同任务。</p>
      */
     public List<CoordinationRecord> listCoordinationRecords() {
-        List<CoordinationRecord> all = new ArrayList<>(coordinationRecords.values());
+        List<CoordinationRecord> all = new ArrayList<>();
+        for (CoordinationRecord record : coordinationRecords.values()) {
+            if (isRecordVisible(record)) {
+                all.add(record);
+            }
+        }
         all.sort((a, b) -> Long.compare(b.getStartTimeMs(), a.getStartTimeMs()));
         return all;
+    }
+
+    /**
+     * 协同指挥记录对当前调用者是否可见（口径-7）：按关联报警事件的租户归属判定。
+     * 全局域（effective tenant == null）全可见；租户域下归档记录经 AlarmEventStore
+     * （已含租户过滤）回查其报警事件，查不到或事件无租户归属时按不可见处理（fail-closed）。
+     */
+    private boolean isRecordVisible(CoordinationRecord record) {
+        if (record == null) {
+            return false;
+        }
+        Integer callerTenant = TenantContext.getEffectiveTenantId();
+        if (callerTenant == null) {
+            return true;
+        }
+        AlarmEvent event = record.getAlarmEvent();
+        if (event == null && alarmEventStore != null && record.getAlarmEventId() != null) {
+            event = alarmEventStore.getById(record.getAlarmEventId());
+        }
+        return event != null && callerTenant.equals(event.getTenantId());
     }
 
     // =====================================================================

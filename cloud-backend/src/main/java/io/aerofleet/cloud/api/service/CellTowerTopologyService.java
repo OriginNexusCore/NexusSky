@@ -2,12 +2,15 @@ package io.aerofleet.cloud.api.service;
 
 import io.aerofleet.cloud.api.dto.CellTowerSnapshot;
 import io.aerofleet.cloud.api.dto.CellTowerSnapshot.TerminalInfo;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.mavlink.messages.CellHandoverMsg;
 import io.aerofleet.mavlink.messages.CellTowerStatusMsg;
 import io.aerofleet.mavlink.messages.GroundTerminalRegisterMsg;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -44,6 +47,22 @@ public class CellTowerTopologyService {
     private final ConcurrentHashMap<Integer, CellTowerSnapshot> lastSnapshots = new ConcurrentHashMap<>();
     /** 拓扑版本号（每次变化递增）。 */
     private final AtomicLong version = new AtomicLong(0);
+
+    /**
+     * 设备注册表：机队级读面按调用者可见性过滤（口径-6，2026-12-28 PR-D）。
+     * 单测/无 Spring 场景可传 null——全局域不受影响；租户域下无注册表一律不可见（fail-closed）。
+     */
+    private final DeviceRegistry registry;
+
+    /** 无注册表构造（仅全局域可见全量；租户域读面为空）。 */
+    public CellTowerTopologyService() {
+        this(null);
+    }
+
+    @Autowired
+    public CellTowerTopologyService(DeviceRegistry registry) {
+        this.registry = registry;
+    }
 
     /**
      * 接收基站状态上报（由 TelemetryIngestService 调用）。
@@ -109,9 +128,15 @@ public class CellTowerTopologyService {
         return towerSnapshots.get(sysid);
     }
 
-    /** 获取所有基站快照（按 sysid 排序）。 */
+    /** 获取调用者可见的所有基站快照（按 sysid 排序；口径-6：租户域只见自己可见设备）。 */
     public Map<Integer, CellTowerSnapshot> getAllSnapshots() {
-        return new TreeMap<>(towerSnapshots);
+        Map<Integer, CellTowerSnapshot> visible = new TreeMap<>();
+        for (Map.Entry<Integer, CellTowerSnapshot> e : towerSnapshots.entrySet()) {
+            if (TenantVisibilityGuard.isVisible(registry, e.getKey())) {
+                visible.put(e.getKey(), e.getValue());
+            }
+        }
+        return visible;
     }
 
     /** 获取指定基站接入的终端列表。 */
@@ -130,11 +155,18 @@ public class CellTowerTopologyService {
         return new TreeMap<>(terminalRegistry);
     }
 
-    /** 获取漫游切换历史。 */
+    /** 获取调用者可见的漫游切换历史（口径-6：from/to 两端都可见才返回）。 */
     public List<HandoverEvent> getHandoverHistory() {
+        List<HandoverEvent> out = new ArrayList<>();
         synchronized (handoverHistory) {
-            return new ArrayList<>(handoverHistory);
+            for (HandoverEvent e : handoverHistory) {
+                if (TenantVisibilityGuard.isVisible(registry, e.fromSysid())
+                        && TenantVisibilityGuard.isVisible(registry, e.toSysid())) {
+                    out.add(e);
+                }
+            }
         }
+        return out;
     }
 
     /** 当前拓扑版本号。 */

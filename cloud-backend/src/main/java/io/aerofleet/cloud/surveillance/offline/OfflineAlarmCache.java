@@ -2,6 +2,7 @@ package io.aerofleet.cloud.surveillance.offline;
 
 import io.aerofleet.cloud.alarm.AlarmEvent;
 import io.aerofleet.cloud.alarm.AlarmEventStore;
+import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -94,18 +95,34 @@ public class OfflineAlarmCache {
     }
 
     /**
-     * 获取所有待上传的离线报警事件列表。
-     * <p>
-     * 返回队列的快照副本，不修改原队列。
+     * 获取当前调用者可见的待上传离线报警事件列表（已按当前租户域过滤；队列快照，不修改原队列）。
      *
      * @return 待上传报警事件列表
      */
     public List<OfflineAlarmEvent> getPendingAlarms() {
-        return new ArrayList<>(queue);
+        return getPendingAlarms(TenantContext.getEffectiveTenantId());
     }
 
     /**
-     * 网络恢复后批量上传缓存事件到 AlarmEventStore。
+     * 获取指定租户域可见的待上传离线报警事件列表。
+     * <p>口径（2026-12-28 决策 7B）：{@code tenantScope == null}（全局域）全可见；
+     * 否则只返回归属该租户的事件（未归属事件仅全局域可见）。</p>
+     *
+     * @param tenantScope 调用者租户域（{@link TenantContext#getEffectiveTenantId()} 的捕获值）
+     * @return 该域可见的待上传报警事件列表
+     */
+    public List<OfflineAlarmEvent> getPendingAlarms(Integer tenantScope) {
+        List<OfflineAlarmEvent> out = new ArrayList<>();
+        for (OfflineAlarmEvent e : queue) {
+            if (visibleTo(tenantScope, e)) {
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 网络恢复后批量上传缓存事件到 AlarmEventStore（当前租户域可见的事件）。
      * <p>
      * 将每条离线报警事件转换为标准 {@link AlarmEvent} 格式并存储。
      * 上传成功后清空缓存。
@@ -117,6 +134,16 @@ public class OfflineAlarmCache {
      * @return 上传成功的事件数量
      */
     public int flushToStore(AlarmEventStore store) {
+        return flushToStore(store, TenantContext.getEffectiveTenantId());
+    }
+
+    /**
+     * 网络恢复后批量上传指定租户域可见的缓存事件。
+     * <p>口径（2026-12-28 决策 7B）：租户域只上传归属自己的事件（其余留在队列等各自 flush）；
+     * 全局域（{@code tenantScope == null}）上传全部。事件归属随 {@link AlarmEvent#setTenantId}
+     * 一并落到 {@link AlarmEventStore}，全局管理员代刷时也不会把他人事件记到自己名下。</p>
+     */
+    public int flushToStore(AlarmEventStore store, Integer tenantScope) {
         AlarmEventStore target = store != null ? store : alarmEventStore;
         if (target == null) {
             log.warn("AlarmEventStore 不可用，无法上传离线报警缓存");
@@ -129,8 +156,11 @@ public class OfflineAlarmCache {
         int successCount = 0;
         int consecutiveFailures = 0;
         int maxConsecutiveFailures = 10;
-        OfflineAlarmEvent event;
-        while ((event = queue.poll()) != null) {
+        for (OfflineAlarmEvent event : getPendingAlarms(tenantScope)) {
+            // 只取当前租户域可见的事件；remove 失败说明并发下已被别的 flush 取走
+            if (!queue.remove(event)) {
+                continue;
+            }
             try {
                 AlarmEvent alarmEvent = convertToAlarmEvent(event);
                 target.store(alarmEvent);
@@ -162,12 +192,28 @@ public class OfflineAlarmCache {
     }
 
     /**
-     * 待上传报警事件数量。
+     * 当前租户域可见的待上传报警事件数量。
      *
      * @return 当前缓存中的事件数量
      */
     public int pendingCount() {
-        return queue.size();
+        return pendingCount(TenantContext.getEffectiveTenantId());
+    }
+
+    /** 指定租户域可见的待上传事件数量（{@code tenantScope == null} 全局域计全部）。 */
+    public int pendingCount(Integer tenantScope) {
+        int count = 0;
+        for (OfflineAlarmEvent e : queue) {
+            if (visibleTo(tenantScope, e)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** 租户可见性（与 AlarmEventStore.isVisibleTo 同口径）：全局域全可见，其余只同租户。 */
+    private static boolean visibleTo(Integer tenantScope, OfflineAlarmEvent event) {
+        return tenantScope == null || tenantScope.equals(event.tenantId);
     }
 
     /**
@@ -181,19 +227,29 @@ public class OfflineAlarmCache {
     }
 
     /**
-     * 获取缓存统计信息。
+     * 获取当前租户域可见的缓存统计信息。
      *
      * @return 统计 map（含 totalCount/maxCacheSize/evictedCount/oldestTimestampMs/newestTimestampMs）
      */
     public Map<String, Object> getCacheStats() {
+        return getCacheStats(TenantContext.getEffectiveTenantId());
+    }
+
+    /**
+     * 获取指定租户域可见的缓存统计信息。
+     * <p>totalCount/oldestTimestampMs/newestTimestampMs 按该域可见事件计算；
+     * maxCacheSize/evictedCount 是缓存整体容量参数，不随租户变化。</p>
+     */
+    public Map<String, Object> getCacheStats(Integer tenantScope) {
+        List<OfflineAlarmEvent> visible = getPendingAlarms(tenantScope);
         Map<String, Object> stats = new LinkedHashMap<>();
-        stats.put("totalCount", queue.size());
+        stats.put("totalCount", visible.size());
         stats.put("maxCacheSize", maxCacheSize);
         stats.put("evictedCount", evictedCount.get());
 
         long oldest = Long.MAX_VALUE;
         long newest = Long.MIN_VALUE;
-        for (OfflineAlarmEvent e : queue) {
+        for (OfflineAlarmEvent e : visible) {
             if (e.timestampMs < oldest) {
                 oldest = e.timestampMs;
             }
@@ -201,20 +257,20 @@ public class OfflineAlarmCache {
                 newest = e.timestampMs;
             }
         }
-        stats.put("oldestTimestampMs", queue.isEmpty() ? 0L : oldest);
-        stats.put("newestTimestampMs", queue.isEmpty() ? 0L : newest);
+        stats.put("oldestTimestampMs", visible.isEmpty() ? 0L : oldest);
+        stats.put("newestTimestampMs", visible.isEmpty() ? 0L : newest);
         return stats;
     }
 
     /**
-     * 将离线报警事件转换为标准 AlarmEvent。
+     * 将离线报警事件转换为标准 AlarmEvent（租户归属随事件带入，未归属为 null）。
      */
     private static AlarmEvent convertToAlarmEvent(OfflineAlarmEvent event) {
         String eventId = UUID.randomUUID().toString();
         AlarmEvent.EventType eventType = AlarmEvent.parseEventType(event.eventType);
         AlarmEvent.Severity severity = AlarmEvent.Severity.fromString(event.severity);
 
-        return new AlarmEvent(
+        AlarmEvent alarmEvent = new AlarmEvent(
                 eventId,
                 event.deviceId,
                 event.deviceName,
@@ -226,6 +282,8 @@ public class OfflineAlarmCache {
                 event.alt,
                 event.timestampMs,
                 false);
+        alarmEvent.setTenantId(event.tenantId);
+        return alarmEvent;
     }
 
     /**
@@ -254,11 +312,21 @@ public class OfflineAlarmCache {
         private final long timestampMs;
         /** 缓存时间戳（毫秒）。 */
         private final long cachedAtMs;
+        /** 归属租户（2026-12-28 决策 7B：上传调用者租户；null 表示未归属，仅全局域可见）。 */
+        private final Integer tenantId;
 
         public OfflineAlarmEvent(String deviceId, String deviceName, String eventType,
                                  String severity, String description,
                                  double lat, double lon, double alt,
                                  long timestampMs, long cachedAtMs) {
+            this(deviceId, deviceName, eventType, severity, description,
+                    lat, lon, alt, timestampMs, cachedAtMs, null);
+        }
+
+        public OfflineAlarmEvent(String deviceId, String deviceName, String eventType,
+                                 String severity, String description,
+                                 double lat, double lon, double alt,
+                                 long timestampMs, long cachedAtMs, Integer tenantId) {
             this.deviceId = deviceId;
             this.deviceName = deviceName;
             this.eventType = eventType;
@@ -269,6 +337,7 @@ public class OfflineAlarmCache {
             this.alt = alt;
             this.timestampMs = timestampMs;
             this.cachedAtMs = cachedAtMs;
+            this.tenantId = tenantId;
         }
 
         public String getDeviceId() {
@@ -309,6 +378,10 @@ public class OfflineAlarmCache {
 
         public long getCachedAtMs() {
             return cachedAtMs;
+        }
+
+        public Integer getTenantId() {
+            return tenantId;
         }
 
         @Override

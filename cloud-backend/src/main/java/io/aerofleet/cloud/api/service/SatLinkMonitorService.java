@@ -1,12 +1,15 @@
 package io.aerofleet.cloud.api.service;
 
 import io.aerofleet.cloud.gateway.BoundedHistory;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.mavlink.messages.HierarchicalRouteDecisionMsg;
 import io.aerofleet.mavlink.messages.SatLinkStatusMsg;
 import io.aerofleet.mavlink.messages.SatPassScheduleMsg;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -42,6 +45,23 @@ public class SatLinkMonitorService {
     /** 当前切换策略。 */
     private volatile String currentStrategy = "NEAR_FIRST";
 
+    /**
+     * 设备注册表：路由决策读面按调用者可见性过滤（口径-6，2026-12-28 PR-D）。
+     * 卫星链路状态/过境计划以 satId 为键、无设备归属，属公共基础设施态势，不参与过滤；
+     * 但路由决策的 pathNodes 与上报节点含无人机 sysid，必须走可见性判定。
+     */
+    private final DeviceRegistry registry;
+
+    /** 无注册表构造（仅全局域可见全量；租户域路由决策 fail-closed 为空）。 */
+    public SatLinkMonitorService() {
+        this(null);
+    }
+
+    @Autowired
+    public SatLinkMonitorService(DeviceRegistry registry) {
+        this.registry = registry;
+    }
+
     /** 卫星链路状态快照。 */
     public record SatLinkSnapshot(int satId, int visible, int elevationDeg, int azimuthDeg,
                                   int delayMs, int bandwidthMbps, long windowEndMs,
@@ -54,7 +74,8 @@ public class SatLinkMonitorService {
     /** 路由决策快照。 */
     public record RouteDecisionSnapshot(int sourceLayer, int targetLayer, int chosenLayer,
                                         int estimatedDelayMs, List<Integer> pathNodes,
-                                        int strategy, String decisionReason, long timestamp) {}
+                                        int strategy, String decisionReason, long timestamp,
+                                        int reporterSysid) {}
 
     /**
      * 接收卫星链路状态上报（由 TelemetryIngestService 调用）。
@@ -99,7 +120,7 @@ public class SatLinkMonitorService {
         RouteDecisionSnapshot snapshot = new RouteDecisionSnapshot(
                 msg.sourceLayer, msg.targetLayer, msg.chosenLayer,
                 msg.estimatedDelayMs, msg.pathNodes,
-                msg.strategy, msg.decisionReason, msg.timestamp);
+                msg.strategy, msg.decisionReason, msg.timestamp, sysid);
         routeDecisions.add(snapshot);
         version.incrementAndGet();
         log.debug("sat-link route decision: chosenLayer={} delay={}ms reason={}",
@@ -126,9 +147,42 @@ public class SatLinkMonitorService {
         return new TreeMap<>(passSchedules);
     }
 
-    /** 获取路由决策历史（最近 100 条）。 */
+    /**
+     * 获取调用者可见的路由决策历史（最近 100 条）。
+     * <p>口径-6（2026-12-28 PR-D）：上报节点或 pathNodes 里任一<b>已登记设备</b>对调用者不可见即整条隐藏；
+     * 非设备节点（HAPS / 卫星等基础设施编号）无租户归属、属公共态势，不参与过滤。
+     * 无注册表时租户域 fail-closed（返回空），全局域不变。</p>
+     */
     public List<RouteDecisionSnapshot> getRouteDecisions() {
-        return routeDecisions.toList();
+        List<RouteDecisionSnapshot> all = routeDecisions.toList();
+        List<RouteDecisionSnapshot> visible = new ArrayList<>();
+        for (RouteDecisionSnapshot d : all) {
+            if (isDecisionVisible(d)) {
+                visible.add(d);
+            }
+        }
+        return visible;
+    }
+
+    /** 决策是否对当前调用者可见（口径-6）。 */
+    private boolean isDecisionVisible(RouteDecisionSnapshot d) {
+        if (isHiddenNode(d.reporterSysid())) {
+            return false;
+        }
+        for (int node : d.pathNodes()) {
+            if (isHiddenNode(node)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 节点对调用者不可见：非机队节点（基础设施）永不算隐藏；其余走统一 visibility 口径。 */
+    private boolean isHiddenNode(int node) {
+        if (registry != null && !registry.isKnownDevice(node)) {
+            return false;
+        }
+        return !TenantVisibilityGuard.isVisible(registry, node);
     }
 
     /** 当前状态版本号。 */
