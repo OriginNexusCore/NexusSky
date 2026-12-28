@@ -1039,6 +1039,11 @@ curl -X PUT -H "Authorization: Bearer <token>" -H "Content-Type: application/jso
 - 与取消（`DELETE /tasks/{id}`，ABORTED）的区分：取消是主动放弃、记录移除；失败是执行结果、记录保留
 - 响应: 200 - `{taskId, failed:true|false}`（未知任务 failed=false，与 start/complete/cancel 的宽容语义一致）
 
+**跨租户 / 不存在的宽容语义（2026-12-29 决策 2A，保留 200+false）**：`DELETE /tasks/{id}` 与
+`POST /tasks/{id}/start|complete|fail|retry` 对「任务不存在」与「他租户任务」都返回 **200 + 布尔
+false**（`cancelled/started/completed/failed/retried:false`），不改 404——不区分不存在与不可见
+（不泄露存在性），调用方把 false 当「未生效」处理（与 fail / release 端点一致）。
+
 **POST /api/v1/scheduling/reservations** （需 OPERATOR 角色）
 - 请求体: `{sysid:int, lat:double, lon:double, alt:double, startTime:double, endTime:double, radius:double}`
   时间为 **epoch 毫秒（绝对时间）**——相对秒在落库后重启会语义断裂（相对窗口无绝对锚点），
@@ -2113,6 +2118,8 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 | POST | `` | 创建标绘 | SituationMarker | 200 SituationMarker |
 | DELETE | `/{id}` | 删除标绘 | - | 200 (void) |
 | PUT | `/{id}` | 更新标绘 | SituationMarker | 200 SituationMarker |
+
+> **口径（2026-12-29 决策 6A）**：标绘是**指挥中心共享图层**——`SituationMarker` 不带租户归属，全体指挥中心共享同一张态势标绘图（读 OBSERVER / 写 OPERATOR）；不做租户隔离，租户私有标注属另一资源类型。
 
 ### 基础路径 `/api/v1/city-twin/models`
 

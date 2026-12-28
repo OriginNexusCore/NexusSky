@@ -212,9 +212,9 @@
 
 ### 7.5 登记为边界（本批不做，写进 `security-design.md` §4.5）
 
-- **city-twin 标注 / 态势历史**：标注是「指挥中心共享图层」还是「租户私有标注」属产品口径，定下来再做归属。
-- **离线报警缓存（`/offline-alarm/*`）**：按「边缘设备单租户」设计；多租户下需给缓存事件落租户并在 flush 时按事件租户入库，另批。
-- **scenario 模板的增删改**：当前 OBSERVER 即可改，属 RBAC 口径而非租户口径；收紧会改变现有调用方行为，另批。
+- **city-twin 标注 / 态势历史**（2026-12-29 决策 6A）：**标绘 = 指挥中心共享图层**（产品口径）——`SituationMarker` 无租户字段，全体指挥中心共享同一态势标绘图（读 OBSERVER / 写 OPERATOR），不做租户归属；租户私有标注若日后要做，属新资源类型，另立项（见 §7.10）。
+- **离线报警缓存（`/offline-alarm/*`）**：已由 PR-D / 决策 7B 落地租户归属（`OfflineAlarmEvent.tenantId`，读 / 刷按租户域，flush 带事件租户入库；见 §7.8）。
+- **scenario 模板的增删改**（2026-12-29 复核订正，决策 5A）：原记录「当前 OBSERVER 即可改」**不成立**——`ScenarioTemplateController` 类级 `@RequireRole(OBSERVER)` 只管读；`create` / `update` / `delete` 均有方法级 `@RequireRole(ADMIN)`，`RoleInterceptor` 按「方法级覆盖类级」解析 ⇒ 写面本就 ADMIN-only。**无需改动**，本条从边界清单移除（见 §7.10）。
 - **仅元数据意义的 sysid 字段**：`CellTower` 切换的 `toSysid`（消息参数）、LoRa 回传的 `relayDroneSysid`（中继机）、空地协同 `ptz-track` 的 `sourceSysid`（来源机）——不指向被控设备，不纳入 advice 键集。
 - **后台线程**：调度线程没有租户上下文（= 全局域），`DroneCommandService` 的检查在那些线程上不生效；本批通过「资源创建时只能引用本租户设备」从源头保证，不在调度线程里补上下文。
 
