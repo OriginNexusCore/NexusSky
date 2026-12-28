@@ -19,6 +19,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -101,8 +103,11 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
     /**
      * 待发送的一帧。<b>不可变</b>：入队后由单一消费者线程读取，序列化在调用线程已完成，
      * 队列里只留 String，避免持有可变 frame map 造成跨线程竞态。
+     * <p>{@code exactTenantOnly=true}：只投给归属 {@code ownerTenantId} 的会话（不含全局会话）——
+     * 用于 {@link #broadcastByTenantScope} 的逐租户帧，全局会话另投一份全局域帧，避免重复/串帧。
      */
-    private record Outbound(String json, Integer ownerTenantId, boolean toEverySession) {
+    private record Outbound(String json, Integer ownerTenantId, boolean toEverySession,
+                            boolean exactTenantOnly) {
     }
 
     private final BlockingQueue<Outbound> outbound = new ArrayBlockingQueue<>(OUTBOUND_QUEUE_CAPACITY);
@@ -307,6 +312,61 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
+     * 逐租户域渲染并投递一帧（含嵌套结构 / from-to 两端的数据用；单 ownerKey 的分区器认不出它们的归属）。
+     * <p>
+     * 与 {@link #tryBroadcastByDeviceOwner} 的单帧分区不同：调用方提供 {@code renderer}，
+     * 由它按租户域（参数 = 租户 ID；{@code null} = 全局域）构建「该域可见」的整帧 JSON
+     * （该域无可发内容时返回 {@code null}）。本方法枚举当前在线会话覆盖的域：
+     * 每个有连接的租户域渲一份、只投给该租户的会话（不含全局会话）；有全局会话时再渲一份全局域帧、
+     * 只投给全局会话。渲染发生在调用线程（与其它 pusher 的 @Scheduled 线程一致，小帧同步构建）。
+     *
+     * @param renderer 租户域（Integer 租户 ID / null 全局域）→ 该域可见的整帧 JSON（null=不发）
+     */
+    public void broadcastByTenantScope(Function<Integer, String> renderer) {
+        if (sessions.isEmpty()) {
+            return;
+        }
+        Set<Integer> tenantScopes = new HashSet<>();
+        boolean hasGlobalSession = false;
+        for (WebSocketSession s : sessions.values()) {
+            if (!s.isOpen()) {
+                continue;
+            }
+            Integer t = (Integer) s.getAttributes().get(ATTR_TENANT_ID);
+            if (t == null) {
+                hasGlobalSession = true;
+            } else {
+                tenantScopes.add(t);
+            }
+        }
+        for (Integer scope : tenantScopes) {
+            String json;
+            try {
+                json = renderer.apply(scope);
+            } catch (Exception e) {
+                log.warn("WS tenant-scope render failed for tenant {}: {}", scope, e.toString());
+                continue;
+            }
+            if (json != null) {
+                enqueue(json, scope, false, true);
+            }
+        }
+        if (hasGlobalSession) {
+            String json;
+            try {
+                json = renderer.apply(null);
+            } catch (Exception e) {
+                log.warn("WS tenant-scope render failed for global scope: {}", e.toString());
+                return;
+            }
+            if (json != null) {
+                // ownerTenantId=null + toEverySession=false → 只投给无租户域的全局会话（isVisible 语义）
+                enqueue(json, null, false, false);
+            }
+        }
+    }
+
+    /**
      * 定向投递机制（按条目里的 {@code sysid} 归属分区）。等价于
      * {@code tryBroadcastByOwnerKey(frame, "sysid", mapper)}。
      */
@@ -414,7 +474,12 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
      * 而不是内存泄漏或线程挂死。
      */
     private void enqueue(String json, Integer ownerTenantId, boolean toEverySession) {
-        Outbound item = new Outbound(json, ownerTenantId, toEverySession);
+        enqueue(json, ownerTenantId, toEverySession, false);
+    }
+
+    private void enqueue(String json, Integer ownerTenantId, boolean toEverySession,
+                         boolean exactTenantOnly) {
+        Outbound item = new Outbound(json, ownerTenantId, toEverySession, exactTenantOnly);
         submittedFrames.incrementAndGet();
         if (outbound.offer(item)) {
             return;
@@ -465,7 +530,8 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
                 continue;
             }
             try {
-                dispatch(item.json(), item.ownerTenantId(), item.toEverySession());
+                dispatch(item.json(), item.ownerTenantId(), item.toEverySession(),
+                        item.exactTenantOnly());
             } catch (Throwable t) {
                 log.warn("WS dispatch loop error: {}", t.toString());
             } finally {
@@ -495,10 +561,13 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * @param toEverySession true=无归属的基础设施帧，发给所有连接；
-     *                       false=按 {@code ownerTenantId} 做租户可见性判定
+     * @param toEverySession  true=无归属的基础设施帧，发给所有连接；
+     *                        false=按 {@code ownerTenantId} 做租户可见性判定
+     * @param exactTenantOnly true=只投给归属 {@code ownerTenantId} 的会话（不含全局会话；
+     *                        用于逐租户渲染的帧，全局会话另投全局域帧）
      */
-    private void dispatch(String json, Integer ownerTenantId, boolean toEverySession) {
+    private void dispatch(String json, Integer ownerTenantId, boolean toEverySession,
+                          boolean exactTenantOnly) {
         if (sessions.isEmpty()) {
             return;
         }
@@ -509,8 +578,14 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
                 continue;
             }
             Integer sessionTenant = (Integer) s.getAttributes().get(ATTR_TENANT_ID);
-            if (!toEverySession && !isVisible(ownerTenantId, sessionTenant)) {
-                continue;
+            if (!toEverySession) {
+                if (exactTenantOnly) {
+                    if (sessionTenant == null || !sessionTenant.equals(ownerTenantId)) {
+                        continue;
+                    }
+                } else if (!isVisible(ownerTenantId, sessionTenant)) {
+                    continue;
+                }
             }
             try {
                 // 同一会话可能被多个线程同时广播（遥测帧 + 调度帧 + 告警帧来源不同）。

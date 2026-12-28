@@ -454,8 +454,10 @@ SSE 的 `Authorization` 头问题（`EventSource` 带不了自定义头，故 pr
   灾害通信（簇 / QoS / 桥接）、通信态势（机队质量 / 切换建议 / 失联名单）、卫星链路路由决策（按上报节点 +
   `pathNodes` 中已登记设备；sat 状态 / 过境计划属公共基础设施不参与）、空地协同（协同记录 / 评估 / 报告）；
   离线报警缓存补租户归属（`OfflineAlarmEvent.tenantId`，读 / 刷按租户域，flush 带事件租户落 `AlarmEvent`）；
-  台账 / 维护预测与计划 / video-fusion 核验通过无需改。**遗留（PR-E）**：Mesh / CellTower / DisasterComm 的
-  WS 推送帧因嵌套结构与 `from`/`to` 事件使 `tryBroadcastByDeviceOwner` 分区器认不出归属，仍走公共通道。
+  台账 / 维护预测与计划 / video-fusion 核验通过无需改。
+- **WS 推送租户化（PR-E，2026-12-29，详见 decisions §7.11）**：`broadcastByTenantScope` 逐租户域渲染 +
+  `DeviceRegistry.isVisibleToScope` 显式域可见性；Mesh / CellTower / DisasterComm 三个 pusher 改逐域渲染
+  （嵌套 snapshot 与 from/to 事件不再退回公共广播；状态帧等无 sysid 的标量仍走公共基础设施通道）。
 - 回归测试：`SysidVisibilityInterceptorTest`（规则 12 例 + 真实 MVC 拦截器链 6 例）、
   `TenantVisibilityGuardTest`、`SysidVisibilityBodyAdviceTest`、`TenantSurfaceChainTest`（链级：
   body/query sysid 404、列表过滤、资源 ID 归属、报警 upsert 409、ApiKey 豁免回归）、

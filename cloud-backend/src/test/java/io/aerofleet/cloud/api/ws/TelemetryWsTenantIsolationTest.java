@@ -306,6 +306,32 @@ class TelemetryWsTenantIsolationTest {
     }
 
     @Test
+    @DisplayName("broadcastByTenantScope：逐租户域渲染——租户只收自己的帧、全局会话只收全局帧")
+    void broadcastByTenantScopeRendersPerTenant() throws Exception {
+        WebSocketSession sessionA = connectedSession("A", "10.9.9.1", TENANT_A);
+        WebSocketSession sessionB = connectedSession("B", "10.9.9.2", TENANT_B);
+        WebSocketSession globalAdmin = connectedSession("G", "10.9.9.3", null, Role.ADMIN);
+
+        handler.broadcastByTenantScope(scope -> "scope=" + scope);
+        awaitDrained();
+
+        assertThat(payloadsOf(sessionA)).containsExactly("scope=" + TENANT_A);
+        assertThat(payloadsOf(sessionB)).containsExactly("scope=" + TENANT_B);
+        assertThat(payloadsOf(globalAdmin)).containsExactly("scope=null");
+    }
+
+    @Test
+    @DisplayName("broadcastByTenantScope：某域 renderer 返回 null 时不发帧")
+    void broadcastByTenantScopeSkipsNullRender() throws Exception {
+        WebSocketSession sessionA = connectedSession("A", "10.9.9.4", TENANT_A);
+
+        handler.broadcastByTenantScope(scope -> null);
+        awaitDrained();
+
+        verify(sessionA, never()).sendMessage(any(TextMessage.class));
+    }
+
+    @Test
     @DisplayName("投递内容仅含本租户设备（帧级复核）")
     void deliveredFrameCarriesOnlyOwnDevice() throws Exception {
         WebSocketSession sessionA = connectedSession("A", "10.9.2.1", TENANT_A);

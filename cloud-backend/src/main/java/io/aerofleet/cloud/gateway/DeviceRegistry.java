@@ -361,6 +361,22 @@ public class DeviceRegistry {
     }
 
     /**
+     * 显式租户域的可见性（WS 推送器等没有 ThreadLocal 上下文、又要逐域出帧的场景）：
+     * <ul>
+     *   <li>{@code scope == null}（全局域）→ 全可见（含未归属设备）；</li>
+     *   <li>其余 → 仅归属该租户的设备可见（未归属 / 未知 / {@code NO_ACCESS} 哨兵均不可见）。</li>
+     * </ul>
+     * 与请求链上的 {@code TenantVisibilityGuard.isVisible} / {@link #isVisibleTo} 同口径；
+     * 基础设施 sysid（不是机队设备）由调用方按各自面的规则决定（通常按公共态势放行）。
+     */
+    public boolean isVisibleToScope(Integer scope, int sysid) {
+        if (scope == null) {
+            return true;
+        }
+        return scope.equals(tenantOf(sysid));
+    }
+
+    /**
      * 该 sysid 是否是本机队里真实存在的无人机。
      * <p>
      * 用于区分「设备但未归属租户」与「压根不是设备（基站/卫星/地面中继等基础设施）」：

@@ -281,7 +281,7 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
 | 维护预测与计划 | `/api/v1/maintenance/records`（GET/POST/PUT）、`/predictions`、`/predictions/{sysid}`、`/schedule` | 列表按 `visibilityGuard.isVisible` 过滤；path sysid 由拦截器守卫。**核验通过，无需改** |
 | video-fusion | `/surveillance/streams`、`/drone/feeds`、`/recording*` | `listDevices()` / `deviceRegistry.all()` 已租户过滤；录制登记簿 `Recording.tenantId` 可见性已过滤。**核验通过，无需改** |
 
-**遗留（本批未修，另立项 PR-E）**：`MeshTopologyPusher` / `CellTowerPusher` 的帧结构（嵌套
+**遗留（本批未修，已由 2026-12-29 PR-E 修复，见 §7.11）**：`MeshTopologyPusher` / `CellTowerPusher` 的帧结构（嵌套
 `snapshot.nodes/towers` + 事件用 `from`/`to`）使 `tryBroadcastByDeviceOwner` 的分区器（只认顶层 list 的
 `sysid` 字段）恒返回 false → 实际退回 `broadcastPublicInfra` 全员广播含全租户 sysid 的帧——与"已按归属
 定向投递"的声明不符（REST 读面已由本批修好）。`DisasterCommPusher` 的分簇 / QoS 帧同样整帧走公共通道
@@ -325,3 +325,23 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
   解析 ⇒ 写面本就 ADMIN-only；无需改动（§7.5 条目已订正移除）。
 - **6A city-twin 标绘 = 指挥中心共享图层**：`SituationMarker` 无租户字段，全体指挥中心共享同一张态势
   标绘图（读 OBSERVER / 写 OPERATOR），不做租户归属；写进 `docs/api-reference.md` 标绘节与 §7.5。
+### 7.11 PR-E：WS 推送帧按租户域逐份渲染（2026-12-29）
+
+§7.8 遗留的 WS 跨租户泄露收口。根因：`tryBroadcastByDeviceOwner` 只按**顶层 list 的 `sysid` 字段**分区，
+而 `MeshTopologyPusher` / `CellTowerPusher` 的帧是嵌套 `snapshot` + `from`/`to` 事件、`DisasterCommPusher`
+的分簇 / QoS 帧是嵌套 map——分区器恒返回 false，退回 `broadcastPublicInfra` 全员广播含全租户 sysid 的帧。
+
+- **`TelemetryWebSocketHandler.broadcastByTenantScope(Function<Integer,String>)`**：按「该域可见性」逐租户域
+  渲染并投递——枚举在线会话覆盖的域：每个租户域渲一份只投给该租户会话（新增 `exactTenantOnly` 投递模式，
+  不注入全局会话）；有全局会话时再渲一份全局域帧只投给全局会话（`broadcastToTenant(null, …)`）。
+- **`DeviceRegistry.isVisibleToScope(scope, sysid)`**：显式租户域可见性（null 全局域全可见；否则仅归属该租户
+  的设备；未归属 / 未知 / `NO_ACCESS` 均不可见）——WS 线程无 ThreadLocal 上下文时的统一谓词。
+- **三个 pusher 改逐域渲染**：
+  - `MeshTopologyPusher`：节点只含本域可见设备；事件两端都可见才出现；`neighborCount` 只数可见邻居；
+    `to=0` 的单端事件（NODE_JOINED / NODE_LEFT）哨兵不算设备。
+  - `CellTowerPusher`：基站按域过滤；事件两端都可见；`terminalCount` 只数接在可见基站上的终端。
+  - `DisasterCommPusher`：分簇（簇头不可见整簇隐藏 + 成员过滤 + count 同步）与 QoS（两端都可见才保留；
+    `targetSysid=0` 广播哨兵不算设备）走逐域渲染；灾害状态帧（无 sysid 标量）仍走公共基础设施通道。
+  - 无注册表（单测兼容构造）⇒ 租户域 fail-closed、全局域照常。
+- **测试**：`PusherTenantScopeTest`（6：Mesh / CellTower / DisasterComm 各域过滤 + 无注册表 fail-closed +
+  状态帧公共通道）、`TelemetryWsTenantIsolationTest` +2（`broadcastByTenantScope` 逐域渲染与 null 渲染跳过）。
