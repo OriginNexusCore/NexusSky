@@ -307,3 +307,20 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
 - **测试**：`TriggerManagerTest` +4（CONDITION 不被应急结束恢复、重叠应急逐场判定、他租户应急不阻塞、全局应急在途
   阻塞租户恢复）并给 EMERGENCY 事件断言补 `pauseReason`；`OrchestrationPlanServiceTest` +1（CONDITION 落库）
   并补 EMERGENCY 断言。
+
+### 7.10 决策项收口：2A / 4D / 5A / 6A（2026-12-29）
+
+- **2A 调度 200+false（保留宽容语义，文档化）**：`DELETE /scheduling/tasks/{id}` 与
+  `POST /scheduling/tasks/{id}/start|complete|fail|retry` 对「任务不存在」与「他租户任务」统一 **200 + 布尔
+  false**（不区分、不泄露存在性），不改 404。契约写进 `docs/api-reference.md` 调度节（跨租户 / 不存在的
+  宽容语义）。
+- **4D 变异门 PR 路径触发**：`ci.yml` 新增 `mutation-scope` 前置 job——PR 只在差异触及
+  `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/`、`cloud-backend/src/test/`、
+  `pom.xml` / `cloud-backend/pom.xml`、基线 JSON、`scripts/check-mutation-baseline.py`、`ci.yml` 时跑
+  `mutation-gate`；push / tag（master）一律全量跑。跳过时报告 skipped（对必需检查视同通过），不卡合并。
+  说明写进 `docs/mutation-testing.md`。
+- **5A 场景模板 OBSERVER 复核订正**：原 §7.5 记录「scenario 模板当前 OBSERVER 即可改」不成立——写面
+  （`create` / `update` / `delete`）均有方法级 `@RequireRole(ADMIN)`，`RoleInterceptor` 按「方法级覆盖类级」
+  解析 ⇒ 写面本就 ADMIN-only；无需改动（§7.5 条目已订正移除）。
+- **6A city-twin 标绘 = 指挥中心共享图层**：`SituationMarker` 无租户字段，全体指挥中心共享同一张态势
+  标绘图（读 OBSERVER / 写 OPERATOR），不做租户归属；写进 `docs/api-reference.md` 标绘节与 §7.5。
