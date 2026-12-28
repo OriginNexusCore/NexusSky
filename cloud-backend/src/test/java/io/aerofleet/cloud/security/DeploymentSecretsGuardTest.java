@@ -4,8 +4,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -176,5 +183,106 @@ class DeploymentSecretsGuardTest {
                         "spring.datasource.password=")
                 .run(ctx -> assertTrue(ctx.getStartupFailure() == null,
                         "启动不应失败: " + ctx.getStartupFailure()));
+    }
+
+    // ==================== 2026-12-28：本地开发栈凭据黑名单（compose-dev-* / 测试 RSA 密钥对） ====================
+    //
+    // 外部报告 P1 #6：根 docker-compose.yml 在 prod profile 下内置了公开的开发凭据
+    // （compose-dev-*、测试 RSA 密钥对、aerofleet_dev_password）。这些值长度达标、
+    // 不以 REPLACE_WITH 开头 ⇒ 原来的占位串门禁看不见——照抄 compose 到生产就是公开密钥上岗。
+    // 现在它们进黑名单（前缀 + SHA-256 指纹）；只有显式设 allow-dev-literals=true 的本地栈放行。
+
+    private static Path repoRoot() {
+        Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        for (Path c : List.of(dir, dir.resolve(".."), dir.resolve("../.."), dir.resolve("../../.."))) {
+            Path n = c.normalize();
+            if (Files.exists(n.resolve("docker-compose.yml"))) {
+                return n;
+            }
+        }
+        throw new IllegalStateException("找不到仓库根（user.dir=" + dir + "）；docker-compose.yml 不在其上层");
+    }
+
+    /** 从根 docker-compose.yml 取一个环境变量值（只取 `- KEY=value` 形态的行）。 */
+    private static String composeEnvValue(String key) throws IOException {
+        for (String line : Files.readAllLines(repoRoot().resolve("docker-compose.yml"), StandardCharsets.UTF_8)) {
+            String t = line.trim();
+            if (t.startsWith("- " + key + "=")) {
+                return t.substring(2 + key.length() + 1).replace("\"", "");
+            }
+        }
+        throw new IllegalStateException("docker-compose.yml 找不到 " + key);
+    }
+
+    @Test
+    @DisplayName("compose-dev- 前缀的开发凭据被拒（点名属性与部署变量 + 指路本地栈开关）")
+    void composeDevPrefixLiteralsAreRejected() {
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> PlaceholderSecrets.rejectKnownDevLiterals(
+                        "compose-dev-secret-0123456789abcdef0123456789abcdef", "jwt.secret", "AEROFLEET_JWT_SECRET"));
+        assertTrue(e.getMessage().contains("jwt.secret"));
+        assertTrue(e.getMessage().contains("AEROFLEET_JWT_SECRET"));
+        assertTrue(e.getMessage().contains("allow-dev-literals"), "报错要指路放行开关，否则运维不知道本地栈怎么办");
+    }
+
+    @Test
+    @DisplayName("根 compose 的测试 RSA 密钥对 / 本地库口令（无前缀）也被指纹黑名单认出")
+    void composeDevKeyFingerprintsAreRejected() throws IOException {
+        for (String key : new String[]{"AEROFLEET_JWT_PRIVATE_KEY", "AEROFLEET_JWT_PUBLIC_KEY",
+                "SPRING_DATASOURCE_PASSWORD"}) {
+            String value = composeEnvValue(key);
+            assertThat(value).as("docker-compose.yml 里应有 " + key).isNotBlank();
+            assertThrows(IllegalStateException.class,
+                    () -> PlaceholderSecrets.rejectKnownDevLiterals(value, "p", null),
+                    key + " 的开发值必须被指纹黑名单拦住");
+        }
+    }
+
+    @Test
+    @DisplayName("真实值 / null / 空串不触发开发凭据黑名单；deploymentName 空白时不拼「部署变量」段")
+    void devBlacklistDoesNotFlagRealValues() {
+        assertDoesNotThrow(() -> PlaceholderSecrets.rejectKnownDevLiterals(
+                "a-real-deployment-secret-value-32b+", "jwt.secret", "AEROFLEET_JWT_SECRET"));
+        assertDoesNotThrow(() -> PlaceholderSecrets.rejectKnownDevLiterals(null, "jwt.secret", null));
+        assertDoesNotThrow(() -> PlaceholderSecrets.rejectKnownDevLiterals("", "jwt.secret", null));
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> PlaceholderSecrets.rejectKnownDevLiterals("compose-dev-x", "jwt.secret", " "));
+        assertFalse(e.getMessage().contains("部署变量"), "deploymentName 空白时不应拼「部署变量」段");
+    }
+
+    @Test
+    @DisplayName("未设 allow-dev-literals：compose 开发凭据（compose-dev- 前缀）让 context 启动失败")
+    void contextFailsToStartWithComposeDevLiteral() {
+        assertStartupRejects("jwt.secret", "compose-dev-secret-0123456789abcdef0123456789abcdef");
+    }
+
+    @Test
+    @DisplayName("allow-dev-literals=true：本地 compose 演示栈的开发凭据放行；占位串仍然拦")
+    void allowDevLiteralsSwitchLetsLocalComposeStackStart() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(DeploymentSecretsGuard.class)
+                .withPropertyValues(
+                        "aerofleet.security.allow-dev-literals=true",
+                        "jwt.secret=compose-dev-secret-0123456789abcdef0123456789abcdef")
+                .run(ctx -> assertThat(ctx.getStartupFailure())
+                        .as("本地演示栈开了 allow-dev-literals 应能启动").isNull());
+
+        new ApplicationContextRunner()
+                .withUserConfiguration(DeploymentSecretsGuard.class)
+                .withPropertyValues(
+                        "aerofleet.security.allow-dev-literals=true",
+                        "jwt.secret=REPLACE_WITH_AEROFLEET_JWT_SECRET")
+                .run(ctx -> {
+                    Throwable failure = ctx.getStartupFailure();
+                    assertTrue(failure != null, "占位串不受 allow-dev-literals 影响，必须仍拒");
+                    assertTrue(rootCause(failure).getMessage().contains("jwt.secret"));
+                });
+    }
+
+    @Test
+    @DisplayName("根 docker-compose.yml 已显式声明 allow-dev-literals=true（否则本地演示栈会被守卫拒启）")
+    void rootComposeDeclaresAllowDevLiterals() throws IOException {
+        String compose = Files.readString(repoRoot().resolve("docker-compose.yml"));
+        assertThat(compose).contains("AEROFLEET_SECURITY_ALLOW_DEV_LITERALS=true");
     }
 }

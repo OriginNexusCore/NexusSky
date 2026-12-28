@@ -23,6 +23,13 @@ public class DeploymentSecretsGuard {
     private final java.util.Map<String, String> watched;
 
     /**
+     * 本地 docker-compose 演示栈的显式放行开关（2026-12-28，默认 false）。
+     * <p>true 时跳过「仓库公开的本地开发栈凭据」黑名单（{@link PlaceholderSecrets#rejectKnownDevLiterals}）；
+     * 占位串判定（REPLACE_WITH_*）不受该开关影响。只有根 docker-compose.yml 设它；生产部署不得设。
+     */
+    private final boolean allowDevLiterals;
+
+    /**
      * 属性名 → 部署环境变量名。
      *
      * <p>运维手上是 {@code deploy/k8s/secret.yaml} 里的**环境变量名**，后端只认**属性名**；
@@ -51,7 +58,9 @@ public class DeploymentSecretsGuard {
             @Value("${aerofleet.license.public-key:}") String licensePublicKey,
             @Value("${aerofleet.encryption.key:}") String encryptionKey,
             @Value("${mavlink.signing.secret-key:}") String mavlinkSigningSecretKey,
-            @Value("${spring.datasource.password:}") String datasourcePassword) {
+            @Value("${spring.datasource.password:}") String datasourcePassword,
+            @Value("${aerofleet.security.allow-dev-literals:false}") boolean allowDevLiterals) {
+        this.allowDevLiterals = allowDevLiterals;
         this.watched = new java.util.LinkedHashMap<>();
         this.watched.put("jwt.secret", jwtSecret);
         this.watched.put("aerofleet.security.jwt-secret", legacyJwtSecret);
@@ -78,6 +87,10 @@ public class DeploymentSecretsGuard {
         for (java.util.Map.Entry<String, String> e : watched.entrySet()) {
             PlaceholderSecrets.rejectUnsubstituted(e.getValue(), e.getKey(),
                     DEPLOYMENT_NAMES.get(e.getKey()));
+            if (!allowDevLiterals) {
+                PlaceholderSecrets.rejectKnownDevLiterals(e.getValue(), e.getKey(),
+                        DEPLOYMENT_NAMES.get(e.getKey()));
+            }
         }
         log.info("部署凭据占位检查通过（{} 项）", watched.size());
     }

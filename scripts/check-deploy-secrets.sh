@@ -263,9 +263,37 @@ if [ -f "$RAW" ]; then
     fi
 fi
 
+# ---- K：本地开发栈凭据（compose-dev-* / 测试 RSA 密钥对）不得进入部署清单 ----
+# 2026-12-28（外部报告 P1 #6）：根 docker-compose.yml 内置公开的开发凭据（compose-dev-*、
+# 测试 RSA 密钥对、aerofleet_dev_password），长度达标、绕过 REPLACE_WITH 占位门禁。
+# DeploymentSecretsGuard 现在把它们的指纹/前缀列入黑名单，并且只对显式设了
+# AEROFLEET_SECURITY_ALLOW_DEV_LITERALS=true 的本地演示栈放行。本段从「部署清单侧」再钉一遍：
+#   ① 部署路径（deploy/ 与 docker-compose.multi.yml）不得出现 compose-dev- 或测试私钥片段；
+#   ② allow-dev-literals 开关只允许出现在根 docker-compose.yml，且必须为 true。
+DEV_MARK='compose-dev-'
+# 测试 RSA 私钥的独特前缀片段（不写全 key，只用于在部署清单里 grep）
+DEV_KEY_SNIPPET='MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQC2'
+DEPLOY_HITS="$(grep -rnE "$DEV_MARK|$DEV_KEY_SNIPPET" "$ROOT/deploy" "$ROOT/docker-compose.multi.yml" 2>/dev/null || true)"
+if [ -n "$DEPLOY_HITS" ]; then
+    bad "部署清单（deploy/ 与 docker-compose.multi.yml）出现了本地开发栈凭据（compose-dev-* / 测试私钥）：$(printf '%s\n' "$DEPLOY_HITS" | head -3 | tr '\n' ' ')"
+else
+    ok "部署清单不含本地开发栈凭据（compose-dev-* / 测试 RSA 私钥）"
+fi
+
+ALLOW_HITS="$(grep -rlnE 'AEROFLEET_SECURITY_ALLOW_DEV_LITERALS|allow-dev-literals' \
+    "$ROOT"/docker-compose*.yml "$ROOT"/deploy "$ROOT"/cloud-backend/src/main/resources 2>/dev/null || true)"
+ALLOW_OUTSIDE="$(printf '%s\n' "$ALLOW_HITS" | awk 'NF' | grep -v "^$ROOT/docker-compose.yml\$" || true)"
+if [ -n "$ALLOW_OUTSIDE" ]; then
+    bad "allow-dev-literals 开关只允许出现在根 docker-compose.yml，实际还出现在：$ALLOW_OUTSIDE"
+elif grep -q 'AEROFLEET_SECURITY_ALLOW_DEV_LITERALS=true' "$ROOT/docker-compose.yml"; then
+    ok "allow-dev-literals 开关只在根 docker-compose.yml 出现且为 true（本地演示栈）"
+else
+    bad "根 docker-compose.yml 缺少 AEROFLEET_SECURITY_ALLOW_DEV_LITERALS=true —— 守卫会拒启本地演示栈"
+fi
+
 say ""
 if [ "$FAIL" -eq 0 ]; then
-    say "PASS: 占位凭据门禁有效（helm 拒默认 / 收真实 / 渲染无残留 / 签名开关条件门禁成立）"
+    say "PASS: 占位凭据门禁有效（helm 拒默认 / 收真实 / 渲染无残留 / 签名开关条件门禁成立 / compose 开发凭据隔离成立）"
     exit 0
 fi
 say "FAIL: 占位凭据门禁存在问题（见上面 ✗ 行）"

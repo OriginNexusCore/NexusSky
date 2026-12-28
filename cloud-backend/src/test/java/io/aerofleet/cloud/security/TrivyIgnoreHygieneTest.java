@@ -17,13 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * `.trivyignore.yaml` 的卫生门禁：忽略清单是**安保资产**，不允许退化成静默白名单。
  *
- * <p>每条必须同时满足四点，缺一即红：
+ * <p>每条必须同时满足五点，缺一即红：
  * <ol>
  *   <li>{@code paths} 非空——否则条目对**全仓所有文件**生效，一条 CVE 的局部评估会变成全局放行；</li>
  *   <li>{@code expired_at} 存在且可解析——到期后 Trivy（v0.70.0 {@code pkg/result/ignore.go}
  *       的 {@code Prune}）会剔除条目、发现自动回来判红；没有到期日 = 永久放行；</li>
  *   <li>{@code statement} 足够长——必须写出可达性证据与撤销条件，而不是一句"已知漏洞"；</li>
- *   <li>{@code id} 非空——否则压的是什么都没说清。</li>
+ *   <li>{@code id} 非空——否则压的是什么都没说清；</li>
+ *   <li>{@code owner} 非空——豁免要有归属（2026-12-28 加：到期前由谁复核/撤销）。</li>
  * </ol>
  *
  * <p>字段名与过期语义都以**固定版本 v0.70.0 的源码**为准（本仓跑的是
@@ -68,6 +69,11 @@ class TrivyIgnoreHygieneTest {
             String id = String.valueOf(entry.get("id"));
             assertTrue(id.startsWith("CVE-") || id.startsWith("GHSA-"),
                     "条目 id 非法/缺失：" + entry);
+
+            // 2026-12-28（外部报告 P1「11 条豁免统一到期无归属」）：到期前必须有归属线复核/撤销。
+            Object owner = entry.get("owner");
+            assertTrue(owner instanceof String s && !s.isBlank(),
+                    id + "：缺 owner —— 豁免必须有归属（到期前由谁复核/撤销）");
 
             Object paths = entry.get("paths");
             assertTrue(paths instanceof List<?> list && !list.isEmpty(),

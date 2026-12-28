@@ -1,5 +1,11 @@
 package io.aerofleet.cloud.security;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Set;
+
 /**
  * 未替换的部署占位凭据在启动时即拒绝。
  *
@@ -32,6 +38,29 @@ public final class PlaceholderSecrets {
 
     /** 仓库内所有占位凭据的共同前缀（k8s Secret 与 helm values 两侧一致）。 */
     public static final String PLACEHOLDER_PREFIX = "REPLACE_WITH";
+
+    /**
+     * 根 {@code docker-compose.yml} 里公开的**本地开发/演示栈**开发值前缀（2026-12-28）。
+     *
+     * <p>这些值公开在仓库里（也不是 {@link #PLACEHOLDER_PREFIX} 占位串），长度达标、
+     * 过得了强度校验——照抄 compose 开发栈到生产部署就等于公开密钥上岗：任何读过仓库
+     * 的人都能自造任意租户/ADMIN 的 JWT、解密已存凭据或伪造 MAVLink 签名帧。
+     * 与占位串同一后果 ⇒ 同一道守卫拦（本地开发栈需显式设
+     * {@code aerofleet.security.allow-dev-literals=true} 才放行）。
+     */
+    public static final String DEV_LITERAL_PREFIX = "compose-dev-";
+
+    /**
+     * 根 {@code docker-compose.yml} 里其余公开开发凭据的 SHA-256（小写 hex）黑名单——
+     * 它们不带 {@link #DEV_LITERAL_PREFIX} 前缀：测试 RSA 私钥
+     * （{@code AEROFLEET_JWT_PRIVATE_KEY}）、测试 RSA 公钥（{@code AEROFLEET_JWT_PUBLIC_KEY}）、
+     * 本地库口令 {@code aerofleet_dev_password}（{@code SPRING_DATASOURCE_PASSWORD}）。
+     * 存指纹而不是原值：原值已公开在 compose 里，黑名单只需能「认出」它。
+     */
+    static final Set<String> KNOWN_DEV_LITERAL_SHA256 = Set.of(
+            "249148c11fca51352fa7056bc0a12bf03569a7ff3c0de69bccece4928d1dc1b8", // 测试 RSA 私钥
+            "fc252c11b2f7c66199484f3294fd600109fb1a9af13bfba52f5b6b3bc23c6ade", // 测试 RSA 公钥
+            "ccb5c06d6f0997acaf4fbc9b7f0f496ca3c3b959589eddd419c4c1f2f80f3dda"); // aerofleet_dev_password
 
     private PlaceholderSecrets() {
     }
@@ -74,6 +103,51 @@ public final class PlaceholderSecrets {
                     + "任何人据此可伪造任意租户/ADMIN 的 JWT、解密已存凭据或自造通过验签的 MAVLink 帧。"
                     + "请用部署侧的密钥管理生成真实值后重启"
                     + "（helm 侧：--set security.jwtSecret=…；k8s 侧：改 Secret 里对应的环境变量）。");
+        }
+    }
+
+    /**
+     * 2026-12-28：拒绝「仓库里公开的本地开发栈凭据」上岗（根 {@code docker-compose.yml} 的开发值）。
+     *
+     * <p>与 {@link #rejectUnsubstituted} 的区别：占位串（{@code REPLACE_WITH_*}）一眼看得出
+     * 没替换；本地开发栈的值（{@code compose-dev-*}、测试 RSA 密钥对、{@code aerofleet_dev_password}）
+     * 长度达标、也不带占位前缀，**原来能安静地通过**——照抄 compose 到生产就是公开密钥上岗。
+     *
+     * <p>本地 docker-compose 演示栈必须显式设 {@code aerofleet.security.allow-dev-literals=true}
+     * （根 docker-compose.yml 已设）才放行；生产部署不得设该开关、也不得用这些值。
+     *
+     * @param value          实际取到的凭据值
+     * @param property       属性名
+     * @param deploymentName 对应的部署环境变量名；null/unknown 时只报属性名
+     * @throws IllegalStateException 值命中开发凭据前缀或已知指纹
+     */
+    public static void rejectKnownDevLiterals(String value, String property, String deploymentName) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        String trimmed = value.trim();
+        boolean hit = trimmed.startsWith(DEV_LITERAL_PREFIX)
+                || KNOWN_DEV_LITERAL_SHA256.contains(sha256Hex(trimmed));
+        if (!hit) {
+            return;
+        }
+        String where = (deploymentName == null || deploymentName.isBlank())
+                ? "属性 '" + property + "'"
+                : "属性 '" + property + "'（部署变量 " + deploymentName + "）";
+        throw new IllegalStateException("部署凭据是仓库公开的本地开发栈值：" + where
+                + " 命中了根 docker-compose.yml 里的开发凭据（前缀 " + DEV_LITERAL_PREFIX
+                + " 或已知指纹）。这些值公开在本仓库里：任何人据此可伪造任意租户/ADMIN 的 JWT、"
+                + "解密已存凭据或自造通过验签的 MAVLink 帧。本地 docker-compose 演示栈需显式设 "
+                + "aerofleet.security.allow-dev-literals=true 才允许；生产部署请用部署侧的密钥管理生成真实值。");
+    }
+
+    private static String sha256Hex(String s) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(s.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
         }
     }
 }

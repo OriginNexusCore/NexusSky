@@ -66,6 +66,13 @@ docker-compose down
 > chart 在 `helm install/template` 阶段直接 `fail`，后端 `DeploymentSecretsGuard` 启动时
 > 也会拒绝，两级都不给「安静地用公开字符串当密钥」留机会。
 >
+> **本地开发栈凭据同样被拒（2026-12-28）**：根 `docker-compose.yml` 的 `compose-dev-*`、
+> 测试 RSA 密钥对与 `aerofleet_dev_password` 也**公开在仓库里**、长度达标、不带
+> `REPLACE_WITH_` 前缀 ⇒ `DeploymentSecretsGuard` 现在按「前缀 `compose-dev-` +
+> 3 个 SHA-256 指纹」把它们列入黑名单，除显式设 `AEROFLEET_SECURITY_ALLOW_DEV_LITERALS=true`
+> 的本地演示栈（仅根 docker-compose.yml 允许出现该开关）外一律拒启。**生产部署不得设该开关**；
+> `check-deploy-secrets.sh` 会核 `deploy/` 与 `docker-compose.multi.yml` 不含这些值。
+>
 > `prod`/`staging` 还必须显式选择监管上报通道：真实部署设
 > `cloudBackend.regulatorSinkType=uom`；仅评估/试用/演练可显式设 `sim`。
 > 留空时 chart 不注入该键，后端会因无 `RegulatorReportSink` bean 启动失败（fail-closed），
