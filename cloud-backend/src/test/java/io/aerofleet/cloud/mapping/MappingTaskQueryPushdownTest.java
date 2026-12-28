@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.mapping;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +47,7 @@ class MappingTaskQueryPushdownTest {
 
     private MappingController controller;
     private MappingTaskRepository taskRepository;
+    private DeviceRegistry registry;
     private final Map<String, MappingTask> taskStore = new ConcurrentHashMap<>();
 
     @BeforeEach
@@ -60,8 +62,9 @@ class MappingTaskQueryPushdownTest {
                 });
         when(taskRepository.findById(Mockito.anyString()))
                 .thenAnswer(inv -> Optional.ofNullable(taskStore.get(inv.getArgument(0))));
+        registry = Mockito.mock(DeviceRegistry.class);
         controller = new MappingController(new MappingRoutePlanner(), new PhotoCaptureService(),
-                new MappingResultService(), new DeviceRegistry(), taskRepository);
+                new MappingResultService(), registry, taskRepository);
         TenantContext.clear();
     }
 
@@ -147,6 +150,9 @@ class MappingTaskQueryPushdownTest {
     @DisplayName("返回结构与旧口径一致：入参状态过滤后条数相同、summary 键不变")
     void resultShapeAndCountsUnchanged() {
         TenantContext.setTenantId(7);
+        // H5 复核修复：createTask 服务入口现在校验分配设备可见性；本用例只测列表下推，
+        // 因此给租户上下文提供一台可见设备（其余用例不创建任务，不需要桩）。
+        when(registry.get(1)).thenReturn(new DroneSnapshot(1));
         createTask();
         createTask();
         // 下推桩：原样返回 store 里符合状态的（模拟 DB 按状态过滤）

@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.alarm;
 
+import io.aerofleet.cloud.api.exception.ApiExceptionHandler.ForbiddenException;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.autodispatch.AutoDispatchService;
 import io.aerofleet.cloud.autodispatch.DispatchResult;
@@ -107,6 +108,12 @@ public class AlarmLinkageEngine {
      * @throws NotFoundException 同 id 规则已存在且不属于当前租户域
      */
     public void addRule(AlarmLinkageRule rule) {
+        // NO_ACCESS 是「已认证但无租户归属」的哨兵，不是全局管理员。若允许其写入，
+        // getWritableTenantId() 会把归属归一成 null，ruleAppliesTo 再把它当全局规则，
+        // 于是无任何租户权限的 OPERATOR 可以创建对全部租户报警生效的联动规则。
+        if (TenantContext.isNoAccess()) {
+            throw new ForbiddenException("alarm linkage rules require an authenticated tenant scope");
+        }
         if (rules.containsKey(rule.getId()) && !canManage(rule.getId())) {
             log.warn("拒绝覆盖不可管理的联动规则: id={}", rule.getId());
             throw new NotFoundException("rule not found: " + rule.getId());

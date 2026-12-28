@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.alarm;
 
 import io.aerofleet.cloud.alarm.AlarmLinkageEngine.LinkageLog;
+import io.aerofleet.cloud.api.exception.ApiExceptionHandler.ForbiddenException;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
 import io.aerofleet.cloud.security.TenantContext;
@@ -469,5 +470,20 @@ class AlarmLinkageEngineTest {
         assertThat(engine.getLinkageLogs(0))
                 .as("规则删了，它留下的日志还是本租户的")
                 .extracting(LinkageLog::getRuleId).containsExactly("r-7");
+    }
+
+    @Test
+    @DisplayName("NO_ACCESS 的 OPERATOR 不能创建全局联动规则，其他租户事件不会命中")
+    void noAccessCannotAddRuleOrAffectOtherTenants() {
+        TenantContext.setTenantId(TenantContext.NO_ACCESS);
+        assertThatThrownBy(() -> engine.addRule(
+                deployRule("r-no-access", AlarmEvent.EventType.FIRE, AlarmEvent.Severity.INFO)))
+                .isInstanceOf(ForbiddenException.class);
+        assertThat(engine.ruleCount()).isZero();
+
+        TenantContext.setTenantId(7);
+        AlarmEvent event = fireEvent("cam-7");
+        event.setTenantId(7);
+        assertThat(engine.processEvent(event).getMatchedCount()).isZero();
     }
 }
