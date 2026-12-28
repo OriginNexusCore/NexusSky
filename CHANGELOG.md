@@ -1,5 +1,22 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(orch): 暂停原因按事件落库 + 重叠应急不误恢复（决策 1B）
+
+2026-12-29 决策 1B 落地（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.9），收口 §7.6 遗留的
+intra-tenant 紧急语义：
+
+- **暂停原因按事件落库**：`PausePlanEvent` 增必填 `pauseReason`；`TriggerManager.onEmergencyStart` 发
+  `EMERGENCY`、`executeAction` 的 `PAUSE_PLAN`（条件触发器）发 `CONDITION`；`OrchestrationPlanService.onPausePlan`
+  按 `event.getPauseReason()` 落库——此前一律写死 `EMERGENCY`，被条件触发器暂停的计划会被应急结束误恢复。
+- **重叠应急不误恢复**：`TriggerManager` 内存登记在途应急（`planId → tenantId`，null=全局应急）；`onEmergencyEnd`
+  先注销本场，再只恢复「其归属租户域仍无在途应急覆盖」的 `EMERGENCY` 暂停计划——同租户另一场在途应急或全局应急
+  仍在途时跳过（等最后一场同域应急结束再恢复）；他租户在途应急不阻塞本租户恢复；未归属计划只被全局应急覆盖。
+  边界：在途登记为进程内状态（单副本），重启后清空、退化为旧行为。
+- **注释订正**：`onEmergencyEnd` 原注释写「不自动恢复、由操作员手动恢复」，与实现（发布 `ResumePlanEvent`
+  推进步骤）不符——按实现改正。
+- **测试**：`TriggerManagerTest` +4（CONDITION 不被应急结束恢复、重叠应急逐场判定、他租户应急不阻塞、全局应急
+  在途阻塞租户恢复）并补 EMERGENCY 事件断言；`OrchestrationPlanServiceTest` +1（CONDITION 落库）并补断言。
+- **计数**：Java 6907→6912、cloud-backend 4608→4613；CHANGELOG 小节 390→391。
 ## [Unreleased] — fix(security): PR-D 遥测派生读面租户过滤 + 离线报警租户归属
 
 2026-12-29 PR-D（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.8）逐面核验遥测派生读面，
@@ -4936,7 +4953,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-29 共有 390 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-29 共有 391 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5428,7 +5445,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 390 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 391 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
