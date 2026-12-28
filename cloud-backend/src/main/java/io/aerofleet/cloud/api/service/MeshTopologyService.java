@@ -2,10 +2,13 @@ package io.aerofleet.cloud.api.service;
 
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot.NeighborDto;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.mavlink.messages.MeshNeighborTableMsg;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -41,6 +44,23 @@ public class MeshTopologyService {
     private final AtomicLong version = new AtomicLong(0);
 
     /**
+     * 设备注册表：机队级读面按调用者可见性过滤（口径-6，2026-12-28 PR-D）。
+     * 单测/无 Spring 场景可传 null——全局域不受影响；租户域下无注册表一律不可见（fail-closed，
+     * 与 {@code RidStateManager} 同口径）。
+     */
+    private final DeviceRegistry registry;
+
+    /** 无注册表构造（仅全局域可见全量；租户域读面为空）。 */
+    public MeshTopologyService() {
+        this(null);
+    }
+
+    @Autowired
+    public MeshTopologyService(DeviceRegistry registry) {
+        this.registry = registry;
+    }
+
+    /**
      * 接收邻居表上报（由 TelemetryIngestService 调用）。
      *
      * @param sysid 上报节点 sysid
@@ -58,14 +78,30 @@ public class MeshTopologyService {
         log.debug("mesh snapshot updated: sysid={} neighbors={}", sysid, neighbors.size());
     }
 
-    /** 获取单节点快照；不存在返回 null。 */
+    /** 获取单节点快照；不存在或对调用者不可见返回 null（租户域邻居列表也只保留可见节点）。 */
     public MeshNodeSnapshot getSnapshot(int sysid) {
-        return nodeSnapshots.get(sysid);
+        MeshNodeSnapshot snapshot = nodeSnapshots.get(sysid);
+        if (snapshot == null || !TenantVisibilityGuard.isVisible(registry, sysid)) {
+            return null;
+        }
+        List<NeighborDto> visibleNeighbors = new ArrayList<>(snapshot.neighbors.size());
+        for (NeighborDto n : snapshot.neighbors) {
+            if (TenantVisibilityGuard.isVisible(registry, n.sysid())) {
+                visibleNeighbors.add(n);
+            }
+        }
+        return new MeshNodeSnapshot(snapshot.sysid, snapshot.lastUpdateMs, visibleNeighbors);
     }
 
-    /** 获取所有节点快照（按 sysid 排序）。 */
+    /** 获取调用者可见的所有节点快照（按 sysid 排序；口径-6：租户域只见自己可见设备）。 */
     public Map<Integer, MeshNodeSnapshot> getAllSnapshots() {
-        return new TreeMap<>(nodeSnapshots);
+        Map<Integer, MeshNodeSnapshot> visible = new TreeMap<>();
+        for (Map.Entry<Integer, MeshNodeSnapshot> e : nodeSnapshots.entrySet()) {
+            if (TenantVisibilityGuard.isVisible(registry, e.getKey())) {
+                visible.put(e.getKey(), e.getValue());
+            }
+        }
+        return visible;
     }
 
     /** 当前拓扑版本号。 */
@@ -155,13 +191,20 @@ public class MeshTopologyService {
     }
 
     /**
-     * 获取所有链路（A-B 与 B-A 合并后的无向边）。
+     * 获取调用者可见的所有链路（A-B 与 B-A 合并后的无向边）。
+     * <p>口径-6（2026-12-28 PR-D）：只保留两端都对调用者可见的链路——任一端不可见的链路不入结果。</p>
      */
     public List<MeshNodeSnapshot.LinkDto> getAllLinks() {
         List<MeshNodeSnapshot.LinkDto> links = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (MeshNodeSnapshot snapshot : nodeSnapshots.values()) {
+            if (!TenantVisibilityGuard.isVisible(registry, snapshot.sysid)) {
+                continue;
+            }
             for (NeighborDto n : snapshot.neighbors) {
+                if (!TenantVisibilityGuard.isVisible(registry, n.sysid())) {
+                    continue;
+                }
                 int a = Math.min(snapshot.sysid, n.sysid());
                 int b = Math.max(snapshot.sysid, n.sysid());
                 String key = a + "-" + b;
@@ -239,11 +282,17 @@ public class MeshTopologyService {
         return result;
     }
 
-    /** 无向图：节点 → 邻接边（含两个方向）。 */
+    /** 无向图：节点 → 邻接边（含两个方向）。口径-6：只纳入调用者可见的节点与邻接边。 */
     private Map<Integer, List<LinkCost>> buildGraph() {
         Map<Integer, List<LinkCost>> graph = new HashMap<>();
         for (MeshNodeSnapshot snap : nodeSnapshots.values()) {
+            if (!TenantVisibilityGuard.isVisible(registry, snap.sysid)) {
+                continue;
+            }
             for (NeighborDto n : snap.neighbors) {
+                if (!TenantVisibilityGuard.isVisible(registry, n.sysid())) {
+                    continue;
+                }
                 double cost = linkCost(n.rssiDbm());
                 graph.computeIfAbsent(snap.sysid, k -> new ArrayList<>())
                         .add(new LinkCost(n.sysid(), cost));

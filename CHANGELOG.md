@@ -1,5 +1,33 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(security): PR-D 遥测派生读面租户过滤 + 离线报警租户归属
+
+2026-12-29 PR-D（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.8）逐面核验遥测派生读面，
+按口径-6 统一过滤（租户域只见自己可见设备；链路 / 切换 / 路径两端任一不可见即整条隐藏；无注册表时
+租户域 fail-closed、全局域不变）：
+
+- **Mesh 拓扑**：`MeshTopologyService` 注入 `DeviceRegistry`——`getAllSnapshots` / `getSnapshot`（邻居列表）/
+  `getAllLinks`（两端都可见）/ `deriveRoutes` 图（节点与邻接边）过滤。
+- **基站拓扑**：`CellTowerTopologyService` 的 `getAllSnapshots` / `getHandoverHistory`（from/to 两端）过滤。
+- **灾害通信**：`DisasterCommService` 的簇拓扑（簇头不可见整簇隐藏 + 成员过滤 + count 同步）/ QoS /
+  链路桥接（两端都可见）。
+- **通信态势**：`CommSituationController` 的机队质量 / 切换建议 / 拓扑 `failedDrones` 逐条过滤。
+- **卫星链路**：`SatLinkMonitorService` 路由决策记录上报节点、按上报节点 + `pathNodes` 中已登记设备过滤
+  （HAPS / 卫星等基础设施编号不参与）；`SatLinkPusher` 路由决策改按上报节点归属定向投递；状态 / 过境计划
+  属公共基础设施，不过滤。
+- **空地协同**：`AirGroundCoordinationService` 的协同记录列表 / 按 id / evaluate / summarize / report 按
+  关联报警事件租户过滤（未归属历史记录仅全局域可见）。
+- **离线报警（决策 7B）**：`OfflineAlarmEvent` 增 `tenantId`（batch-upload / 边缘 AI 触发按可写租户落戳）；
+  `pending` / `cache-stats` / `flush` 按租户域过滤，flush 只刷本租户事件且把事件租户带进 `AlarmEvent`。
+- **核验通过无需改**：台账（drone-status / link-quality / env*）、维护预测与计划、video-fusion feeds /
+  录制登记。
+- **新发现遗留（PR-E）**：`MeshTopologyPusher` / `CellTowerPusher` 的帧是嵌套 `snapshot` + `from`/`to` 事件，
+  `tryBroadcastByDeviceOwner` 只认顶层 list 的 `sysid` → 恒返回 false → 退回 `broadcastPublicInfra` 全员广播
+  （与「已定向投递」声明不符）；`DisasterCommPusher` 同样整帧公共通道。
+- **测试**：新增 `TelemetryReadSurfaceVisibilityTest`（7）、`CommSituationTenantVisibilityTest`（4）、
+  `AirGroundCoordinationTenantVisibilityTest`（2）、`OfflineAlarmTenantIsolationTest`（5），计 +18。
+- **计数**：Java 6889→6907、cloud-backend 4590→4608；CHANGELOG 小节 389→390。
+
 ## [Unreleased] — fix(security): 收口 #476 复核的两处租户边界
 
 2026-12-28 对已合并 PR #476 做独立复核时确认两处可绕过路径，本批补修：
@@ -4908,7 +4936,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-28 共有 389 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-29 共有 390 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5400,7 +5428,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 389 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 390 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

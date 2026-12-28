@@ -1,6 +1,9 @@
 package io.aerofleet.cloud.commadapt;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.security.RequireRole;
+import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -24,8 +27,6 @@ import java.util.Map;
 
 import static io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import static io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
-import io.aerofleet.cloud.security.RequireRole;
-import io.aerofleet.cloud.security.Role;
 
 /**
  * 多模态通信自适应态势可视化 REST API（P2-1）。
@@ -101,6 +102,10 @@ public class CommSituationController {
             Map<LinkQuality.LinkType, LinkQuality> details = score.getDetails();
             int sysid = details != null && !details.isEmpty()
                     ? details.values().iterator().next().getSysid() : 0;
+            // 口径-6（2026-12-28 PR-D）：机队级列表只列调用者可见的设备。
+            if (!TenantVisibilityGuard.isVisible(registry, sysid)) {
+                continue;
+            }
             items.add(scoreToMap(sysid, score));
         }
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -118,6 +123,10 @@ public class CommSituationController {
         Map<Integer, SwitchDecision> recommendations = router.getRecommendations();
         List<Map<String, Object>> items = new ArrayList<>(recommendations.size());
         for (Map.Entry<Integer, SwitchDecision> entry : recommendations.entrySet()) {
+            // 口径-6（2026-12-28 PR-D）：切换建议按 sysid 逐条过滤可见性。
+            if (!TenantVisibilityGuard.isVisible(registry, entry.getKey())) {
+                continue;
+            }
             items.add(decisionToMap(entry.getValue()));
         }
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -225,8 +234,13 @@ public class CommSituationController {
         cellular.put("priority", 3);
         topology.put("CELLULAR", cellular);
 
-        // 故障无人机列表
-        List<Integer> failedDrones = failoverManager.getFailedDrones();
+        // 故障无人机列表（口径-6，2026-12-28 PR-D：只列调用者可见设备）
+        List<Integer> failedDrones = new ArrayList<>();
+        for (Integer sysid : failoverManager.getFailedDrones()) {
+            if (TenantVisibilityGuard.isVisible(registry, sysid)) {
+                failedDrones.add(sysid);
+            }
+        }
         topology.put("failedDrones", failedDrones);
         topology.put("failedCount", failedDrones.size());
 

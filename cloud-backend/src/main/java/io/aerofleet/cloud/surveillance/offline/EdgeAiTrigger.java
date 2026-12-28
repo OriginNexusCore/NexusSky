@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.surveillance.offline;
 
+import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -109,7 +110,8 @@ public class EdgeAiTrigger {
                 lon,
                 0.0,
                 now,
-                now);
+                now,
+                TenantContext.getWritableTenantId());
 
         offlineAlarmCache.cacheAlarm(event);
 

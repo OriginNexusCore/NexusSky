@@ -75,10 +75,12 @@ public class SatLinkPusher {
             }
             frame.put("satLinks", satLinks);
 
-            // 路由决策
+            // 路由决策：含上报节点与 pathNodes 里的无人机 sysid ⇒ 设备派生数据，
+            // 不能整帧走公共基础设施通道（2026-12-28 PR-D）。按上报节点归属分区投递。
             List<Map<String, Object>> routeDecisions = new ArrayList<>();
             for (SatLinkMonitorService.RouteDecisionSnapshot d : monitorService.getRouteDecisions()) {
                 Map<String, Object> v = new LinkedHashMap<>();
+                v.put("sysid", d.reporterSysid());
                 v.put("chosenLayer", d.chosenLayer() == 255 ? null : d.chosenLayer());
                 v.put("estimatedDelayMs", d.estimatedDelayMs() == 65535 ? -1 : d.estimatedDelayMs());
                 v.put("pathNodes", d.pathNodes());
@@ -91,8 +93,11 @@ public class SatLinkPusher {
             // 当前策略
             frame.put("strategy", monitorService.getCurrentStrategy());
 
-            // 卫星链路与选层决策（satId 非机队设备，无租户归属）：帧内无设备/任务归属信息，按公共基础设施通道投递
-            handler.broadcastPublicInfra(mapper.writeValueAsString(frame));
+            // 卫星链路状态为公共基础设施（satId 非机队设备）；路由决策按上报节点归属定向投递，
+            // 帧内没有可分区条目（如尚无决策）时整体按公共基础设施投递（只剩 satLinks/strategy）。
+            if (!handler.tryBroadcastByDeviceOwner(frame, mapper)) {
+                handler.broadcastPublicInfra(mapper.writeValueAsString(frame));
+            }
         } catch (Exception e) {
             log.warn("sat-link push failed: {}", e.getMessage());
         }

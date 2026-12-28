@@ -1,12 +1,15 @@
 package io.aerofleet.cloud.api.service;
 
 import io.aerofleet.cloud.api.pusher.DisasterCommPusher;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.aerofleet.mavlink.messages.ClusterFormationMsg;
 import io.aerofleet.mavlink.messages.DisasterModeStatusMsg;
 import io.aerofleet.mavlink.messages.QoSRouteDecisionMsg;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -76,8 +79,21 @@ public class DisasterCommService {
     /** WebSocket 推送器（可为 null，测试场景）。 */
     private final DisasterCommPusher pusher;
 
+    /**
+     * 设备注册表：机队级读面按调用者可见性过滤（口径-6，2026-12-28 PR-D）。
+     * 单测/无 Spring 场景可传 null——全局域不受影响；租户域下无注册表一律不可见（fail-closed）。
+     */
+    private final DeviceRegistry registry;
+
+    /** 无注册表构造（仅全局域可见全量；租户域读面为空）。 */
     public DisasterCommService(DisasterCommPusher pusher) {
+        this(pusher, null);
+    }
+
+    @Autowired
+    public DisasterCommService(DisasterCommPusher pusher, DeviceRegistry registry) {
         this.pusher = pusher;
+        this.registry = registry;
     }
 
     // =====================================================================
@@ -163,19 +179,29 @@ public class DisasterCommService {
      * @return 状态 map，包含 clusterCount/clusters 列表
      */
     public Map<String, Object> getClusterTopology() {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("clusterCount", clusters.size());
         List<Map<String, Object>> clusterList = new ArrayList<>();
         for (ClusterInfo c : clusters.values()) {
+            // 口径-6（2026-12-28 PR-D）：簇头不可见 → 整簇不出现；成员逐个过滤（只留可见机号）。
+            if (!TenantVisibilityGuard.isVisible(registry, c.clusterHead)) {
+                continue;
+            }
+            List<Integer> visibleMembers = new ArrayList<>();
+            for (Integer m : c.members) {
+                if (m != null && TenantVisibilityGuard.isVisible(registry, m)) {
+                    visibleMembers.add(m);
+                }
+            }
             Map<String, Object> cv = new LinkedHashMap<>();
             cv.put("clusterId", c.clusterId);
             cv.put("clusterHead", c.clusterHead);
-            cv.put("members", c.members);
-            cv.put("memberCount", c.memberCount);
+            cv.put("members", visibleMembers);
+            cv.put("memberCount", visibleMembers.size());
             cv.put("clusterRadius", c.clusterRadius);
             cv.put("timestamp", c.timestamp);
             clusterList.add(cv);
         }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("clusterCount", clusterList.size());
         result.put("clusters", clusterList);
         return result;
     }
@@ -190,10 +216,13 @@ public class DisasterCommService {
      * @return 状态 map，包含 queueCount/queues 列表
      */
     public Map<String, Object> getQoSStatus() {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("queueCount", qosQueues.size());
         List<Map<String, Object>> queueList = new ArrayList<>();
         for (QoSQueueInfo q : qosQueues.values()) {
+            // 口径-6（2026-12-28 PR-D）：两端都可见才出现（任一端不可见即整条排除）。
+            if (!TenantVisibilityGuard.isVisible(registry, q.sourceSysid)
+                    || !TenantVisibilityGuard.isVisible(registry, q.targetSysid)) {
+                continue;
+            }
             Map<String, Object> qv = new LinkedHashMap<>();
             qv.put("priorityClass", priorityClassName(q.priorityClass));
             qv.put("routeId", q.routeId);
@@ -203,6 +232,8 @@ public class DisasterCommService {
             qv.put("timestamp", q.timestamp);
             queueList.add(qv);
         }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("queueCount", queueList.size());
         result.put("queues", queueList);
         return result;
     }
@@ -217,10 +248,13 @@ public class DisasterCommService {
      * @return 状态 map，包含 bridgeCount/bridges 列表
      */
     public Map<String, Object> getLinkBridgeStatus() {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("bridgeCount", linkBridges.size());
         List<Map<String, Object>> bridgeList = new ArrayList<>();
         for (LinkBridgeInfo b : linkBridges.values()) {
+            // 口径-6（2026-12-28 PR-D）：两端都可见才出现。
+            if (!TenantVisibilityGuard.isVisible(registry, b.sourceSysid)
+                    || !TenantVisibilityGuard.isVisible(registry, b.targetSysid)) {
+                continue;
+            }
             Map<String, Object> bv = new LinkedHashMap<>();
             bv.put("bridgeId", b.bridgeId);
             bv.put("sourceSysid", b.sourceSysid);
@@ -229,6 +263,8 @@ public class DisasterCommService {
             bv.put("timestamp", b.timestamp);
             bridgeList.add(bv);
         }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("bridgeCount", bridgeList.size());
         result.put("bridges", bridgeList);
         return result;
     }
