@@ -234,6 +234,7 @@
 
 **遗留（本批不做，待产品拍板）**：intra-tenant 紧急语义（紧急结束的自动恢复与文档表述的差异、重叠紧急事件、
 被触发器暂停的计划标的 EMERGENCY 标签）；调度任务跨租户返回 200+false（vs 改 404）的契约。
+（前项已按**决策 1B** 落地，见 §7.9；后项已按**决策 2A** 保留 200+false 并在 api-reference 写清契约，见 §7.10。）
 
 ### 7.7 H7：机队级读泄露的收口与遗留（口径-6）
 
@@ -290,3 +291,19 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
 **测试**：`TelemetryReadSurfaceVisibilityTest`（7：Mesh / CellTower / DisasterComm / SatLink 各自租户过滤
 + 无注册表 fail-closed）、`CommSituationTenantVisibilityTest`（4）、`AirGroundCoordinationTenantVisibilityTest`（2）、
 `OfflineAlarmTenantIsolationTest`（5）。
+### 7.9 决策 1B：应急租户内语义（暂停原因分离 + 重叠应急）
+
+§7.6 遗留的 intra-tenant 紧急语义按「决策 1B」落地（2026-12-29）：
+
+- **暂停原因按事件落库**：`PausePlanEvent` 增必填 `pauseReason`；`TriggerManager.onEmergencyStart` 发
+  `EMERGENCY`、`executeAction` 的 `PAUSE_PLAN`（条件触发器）发 `CONDITION`；`OrchestrationPlanService.onPausePlan`
+  按 `event.getPauseReason()` 落库——此前一律写死 `EMERGENCY`，被条件触发器暂停的计划会被应急结束误恢复。
+- **重叠应急不误恢复**：`TriggerManager` 在内存里登记在途应急（`planId → tenantId`，null=全局应急）；`onEmergencyEnd`
+  先注销本场，再只恢复「其归属租户域仍无在途应急覆盖」的 `EMERGENCY` 暂停计划——同租户另一场在途应急或全局应急
+  仍在途时跳过（等最后一场同域应急结束再恢复）；他租户的在途应急不阻塞本租户恢复；未归属计划只被全局应急覆盖。
+  边界：在途登记是进程内状态（单副本部署），重启后清空、退化为旧行为（有结束事件即尝试恢复）。
+- **注释订正**：`onEmergencyEnd` 原注释写「不自动恢复、由操作员手动恢复」，与实现（发布 `ResumePlanEvent`
+  推进步骤）不符——按实现改正。
+- **测试**：`TriggerManagerTest` +4（CONDITION 不被应急结束恢复、重叠应急逐场判定、他租户应急不阻塞、全局应急在途
+  阻塞租户恢复）并给 EMERGENCY 事件断言补 `pauseReason`；`OrchestrationPlanServiceTest` +1（CONDITION 落库）
+  并补 EMERGENCY 断言。
