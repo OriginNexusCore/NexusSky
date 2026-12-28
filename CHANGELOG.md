@@ -1,5 +1,22 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(ws): 拓扑/灾害推送帧按租户域逐份渲染（PR-E）
+
+2026-12-29 PR-E（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.11）收口 §7.8 遗留的 WS 跨租户泄露：
+
+- **根因**：`tryBroadcastByDeviceOwner` 只按顶层 list 的 `sysid` 字段分区，而 Mesh / CellTower 推送帧是嵌套
+  `snapshot` + `from`/`to` 事件、DisasterComm 的分簇 / QoS 帧是嵌套 map——分区器恒返回 false，退回
+  `broadcastPublicInfra` 全员广播含全租户 sysid 的帧。
+- **`TelemetryWebSocketHandler.broadcastByTenantScope(Function<Integer,String>)`**：枚举在线会话覆盖的租户域，
+  逐域渲染并只投给该租户会话（新增 `exactTenantOnly` 投递模式）；有全局会话时另渲一份全局域帧只投全局会话。
+- **`DeviceRegistry.isVisibleToScope(scope, sysid)`**：显式租户域可见性（null 全局域全可见；否则仅归属该租户
+  的设备；未归属 / 未知 / `NO_ACCESS` 均不可见）。
+- **三个 pusher 改逐域渲染**：`MeshTopologyPusher`（节点 / 事件 / neighborCount 按域过滤；`to=0` 单端哨兵不算
+  设备）、`CellTowerPusher`（基站 / 事件 / `terminalCount`）、`DisasterCommPusher`（簇头不可见整簇隐藏 + 成员
+  过滤；QoS 两端都可见；`targetSysid=0` 广播哨兵不算设备；状态帧仍走公共基础设施通道）。无注册表 ⇒ 租户域
+  fail-closed。
+- **测试**：新增 `PusherTenantScopeTest`（6）、`TelemetryWsTenantIsolationTest` +2。
+- **计数**：Java 6912→6920、cloud-backend 4613→4621；CHANGELOG 小节 392→393。
 ## [Unreleased] — docs/ci: 决策项 2A/4D/5A/6A 收口（调度契约文档化 + 变异门 PR 路径触发 + 场景模板复核 + citytwin 口径）
 
 2026-12-29 决策项收口（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.10）：
@@ -4973,7 +4990,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-29 共有 392 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-29 共有 393 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5465,7 +5482,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 392 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 393 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
