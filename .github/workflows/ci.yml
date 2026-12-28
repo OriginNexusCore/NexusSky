@@ -1941,12 +1941,48 @@ jobs:
   # 本 job 跑 PIT（mvn -Pmutation，profile 默认不启用），
   # 再由 scripts/check-mutation-baseline.py 对基线判红（变异分数是**棘轮**，
   # 不许低于基线；报告缺失/损坏一律判红 —— 跳过不等于通过）。
+  # ── 变异门作用域判定（2026-12-29 决策 4D）─────────────────────────────
+  # PIT（security + surveillance 两个包）合计占 ~47 分钟，是 PR 墙钟的大头。PR 只在
+  # 差异触及变异门相关路径时才跑 mutation-gate；push / tag（master）一律全量跑，守住
+  # 合并后的基线棘轮。相关路径 = 两个被变异包（PIT targetTests 只跑这两包）的主码与
+  # 测试、pom（profile/依赖）、基线 JSON、判分脚本、ci-mvn-retry.sh、ci.yml 自身。
+  # 跳过时 mutation-gate 的检查报告为 skipped（对必需检查视同通过），不卡合并。
+  mutation-scope:
+    name: Mutation gate scope (PR path filter)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.scope.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide whether mutation-gate must run
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "非 PR 事件（push/tag）：全量跑变异门"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only \
+            "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
+            > /tmp/mutation-changed.txt
+          if grep -Eq '^(cloud-backend/src/main/java/io/aerofleet/cloud/(security|surveillance)/|cloud-backend/src/test/java/io/aerofleet/cloud/(security|surveillance)/|cloud-backend/pom\.xml|pom\.xml|scripts/mutation-baseline(-surveillance)?\.json|scripts/check-mutation-baseline\.py|scripts/ci-mvn-retry\.sh|\.github/workflows/ci\.yml)' /tmp/mutation-changed.txt; then
+            echo "差异触及变异门相关路径：全量跑"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "差异未触及变异门相关路径：跳过 mutation-gate（master 仍全量跑）"
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
   mutation-gate:
     name: Mutation baseline gate (security + surveillance packages)
     runs-on: ubuntu-24.04
     # 本机实测两个包各约 15 分钟（共享 runner 更慢，留够余量）；超时是安全网，不是常态。
     timeout-minutes: 75
-    needs: [ maven-warm ]
+    needs: [ maven-warm, mutation-scope ]
+    if: needs.mutation-scope.outputs.relevant == 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5

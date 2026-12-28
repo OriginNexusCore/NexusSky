@@ -212,9 +212,9 @@
 
 ### 7.5 登记为边界（本批不做，写进 `security-design.md` §4.5）
 
-- **city-twin 标注 / 态势历史**：标注是「指挥中心共享图层」还是「租户私有标注」属产品口径，定下来再做归属。
-- **离线报警缓存（`/offline-alarm/*`）**：按「边缘设备单租户」设计；多租户下需给缓存事件落租户并在 flush 时按事件租户入库，另批。
-- **scenario 模板的增删改**：当前 OBSERVER 即可改，属 RBAC 口径而非租户口径；收紧会改变现有调用方行为，另批。
+- **city-twin 标注 / 态势历史**（2026-12-29 决策 6A）：**标绘 = 指挥中心共享图层**（产品口径）——`SituationMarker` 无租户字段，全体指挥中心共享同一态势标绘图（读 OBSERVER / 写 OPERATOR），不做租户归属；租户私有标注若日后要做，属新资源类型，另立项（见 §7.10）。
+- **离线报警缓存（`/offline-alarm/*`）**：已由 PR-D / 决策 7B 落地租户归属（`OfflineAlarmEvent.tenantId`，读 / 刷按租户域，flush 带事件租户入库；见 §7.8）。
+- **scenario 模板的增删改**（2026-12-29 复核订正，决策 5A）：原记录「当前 OBSERVER 即可改」**不成立**——`ScenarioTemplateController` 类级 `@RequireRole(OBSERVER)` 只管读；`create` / `update` / `delete` 均有方法级 `@RequireRole(ADMIN)`，`RoleInterceptor` 按「方法级覆盖类级」解析 ⇒ 写面本就 ADMIN-only。**无需改动**，本条从边界清单移除（见 §7.10）。
 - **仅元数据意义的 sysid 字段**：`CellTower` 切换的 `toSysid`（消息参数）、LoRa 回传的 `relayDroneSysid`（中继机）、空地协同 `ptz-track` 的 `sourceSysid`（来源机）——不指向被控设备，不纳入 advice 键集。
 - **后台线程**：调度线程没有租户上下文（= 全局域），`DroneCommandService` 的检查在那些线程上不生效；本批通过「资源创建时只能引用本租户设备」从源头保证，不在调度线程里补上下文。
 
@@ -307,3 +307,21 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
 - **测试**：`TriggerManagerTest` +4（CONDITION 不被应急结束恢复、重叠应急逐场判定、他租户应急不阻塞、全局应急在途
   阻塞租户恢复）并给 EMERGENCY 事件断言补 `pauseReason`；`OrchestrationPlanServiceTest` +1（CONDITION 落库）
   并补 EMERGENCY 断言。
+
+### 7.10 决策项收口：2A / 4D / 5A / 6A（2026-12-29）
+
+- **2A 调度 200+false（保留宽容语义，文档化）**：`DELETE /scheduling/tasks/{id}` 与
+  `POST /scheduling/tasks/{id}/start|complete|fail|retry` 对「任务不存在」与「他租户任务」统一 **200 + 布尔
+  false**（不区分、不泄露存在性），不改 404。契约写进 `docs/api-reference.md` 调度节（跨租户 / 不存在的
+  宽容语义）。
+- **4D 变异门 PR 路径触发**：`ci.yml` 新增 `mutation-scope` 前置 job——PR 只在差异触及
+  `cloud-backend/src/main/java/io/aerofleet/cloud/{security,surveillance}/`、同两包测试
+  （`cloud-backend/src/test/java/io/aerofleet/cloud/{security,surveillance}/`——PIT `targetTests` 只跑这两包）、
+  `pom.xml` / `cloud-backend/pom.xml`、基线 JSON、`scripts/check-mutation-baseline.py`、`scripts/ci-mvn-retry.sh`、
+  `ci.yml` 时跑 `mutation-gate`；push / tag（master）一律全量跑。跳过时报告 skipped（对必需检查视同通过），
+  不卡合并。说明写进 `docs/mutation-testing.md`。
+- **5A 场景模板 OBSERVER 复核订正**：原 §7.5 记录「scenario 模板当前 OBSERVER 即可改」不成立——写面
+  （`create` / `update` / `delete`）均有方法级 `@RequireRole(ADMIN)`，`RoleInterceptor` 按「方法级覆盖类级」
+  解析 ⇒ 写面本就 ADMIN-only；无需改动（§7.5 条目已订正移除）。
+- **6A city-twin 标绘 = 指挥中心共享图层**：`SituationMarker` 无租户字段，全体指挥中心共享同一张态势
+  标绘图（读 OBSERVER / 写 OPERATOR），不做租户归属；写进 `docs/api-reference.md` 标绘节与 §7.5。
