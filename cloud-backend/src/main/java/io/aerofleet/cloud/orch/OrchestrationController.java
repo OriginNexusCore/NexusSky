@@ -1,5 +1,7 @@
 package io.aerofleet.cloud.orch;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aerofleet.cloud.license.LicenseCapacityGuard;
 import io.aerofleet.cloud.orch.entity.ConditionTriggerEntity;
 import io.aerofleet.cloud.orch.entity.OrchestrationPlanEntity;
@@ -8,6 +10,7 @@ import io.aerofleet.cloud.orch.enums.ModuleType;
 import io.aerofleet.cloud.orch.enums.StepAction;
 import io.aerofleet.cloud.orch.enums.TriggerAction;
 import io.aerofleet.cloud.orch.enums.TriggerType;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -27,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 编排计划 REST 端点。
@@ -50,15 +55,23 @@ import io.aerofleet.cloud.security.Role;
 @RequireRole(Role.OBSERVER)
 public class OrchestrationController {
 
+    private static final Logger log = LoggerFactory.getLogger(OrchestrationController.class);
+
     private final OrchestrationPlanService planService;
+    private final TenantVisibilityGuard visibilityGuard;
+    private final ObjectMapper objectMapper;
 
     /** 单测直接 new 时可为 null（License 默认关闭时无行为）；生产由 Spring 注入。 */
     @Autowired(required = false)
     private LicenseCapacityGuard licenseCapacityGuard;
 
     @Autowired
-    public OrchestrationController(OrchestrationPlanService planService) {
+    public OrchestrationController(OrchestrationPlanService planService,
+                                   TenantVisibilityGuard visibilityGuard,
+                                   ObjectMapper objectMapper) {
         this.planService = planService;
+        this.visibilityGuard = visibilityGuard;
+        this.objectMapper = objectMapper;
     }
 
     // ==================== 端点 ====================
@@ -70,9 +83,19 @@ public class OrchestrationController {
         if (licenseCapacityGuard != null && req.getResourcePool() != null) {
             licenseCapacityGuard.ensureConcurrentDronesAllowed(req.getResourcePool().size());
         }
+        // 口径-4（复核 #476 的 Medium 项）：steps[].params / requiredResources 是 JSON 字符串，
+        // SysidVisibilityBodyAdvice 只认根类型顶层字段、看不到它们；但 StepExecutor 会把解析后的
+        // map 直接交给 Mapping/Show/Delivery/Formation/Emergency 适配器做同进程调用。
+        // 因此在任何状态落库前统一解析并校验设备引用，防止编排路径绕过 HTTP 入口的 sysid 守卫。
+        if (req.getResourcePool() != null) {
+            for (Integer droneId : req.getResourcePool()) {
+                requireVisibleIfPositive(droneId);
+            }
+        }
         List<TaskStepEntity> stepEntities = new ArrayList<>();
         if (req.getSteps() != null) {
             for (TaskStepRequest stepReq : req.getSteps()) {
+                validateStepDeviceRefs(stepReq);
                 stepEntities.add(toTaskStepEntity(stepReq));
             }
         }
@@ -90,6 +113,82 @@ public class OrchestrationController {
         result.put("planId", planId);
         result.put("status", "DRAFT");
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * 校验单个编排步骤里以字符串 JSON 存放的设备引用：
+     * params 按模块只认各自适配器实际读取的键，requiredResources 是 StepExecutor 的整数资源列表。
+     * 缺失 / 空白 / 非正数保持原语义；不可见设备抛 404，且不会进入 planRepository。
+     */
+    private void validateStepDeviceRefs(TaskStepRequest stepReq) {
+        if (stepReq == null) {
+            return;
+        }
+        Map<String, Object> params = parseJsonMap(stepReq.getParams());
+        if (params != null && stepReq.getModule() != null) {
+            switch (stepReq.getModule()) {
+                case MAPPING -> requireVisibleIfPositive(params.get("sysid"));
+                case SHOW -> requireVisibleIfPositive(params.get("droneSysids"));
+                case DELIVERY -> requireVisibleIfPositive(params.get("assignedSysid"));
+                case FORMATION -> {
+                    requireVisibleIfPositive(params.get("members"));
+                    requireVisibleIfPositive(params.get("leaderSysid"));
+                }
+                case EMERGENCY -> requireVisibleIfPositive(params.get("droneIds"));
+                default -> { }
+            }
+        }
+        List<Integer> requiredResources = parseJsonIntList(stepReq.getRequiredResources());
+        if (requiredResources != null) {
+            for (Integer id : requiredResources) {
+                requireVisibleIfPositive(id);
+            }
+        }
+    }
+
+    private Map<String, Object> parseJsonMap(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(raw, new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            // 非法 JSON 仍由 StepExecutor 原路径处理；这里只负责合法请求里的越权引用。
+            return null;
+        }
+    }
+
+    private List<Integer> parseJsonIntList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(raw, new TypeReference<List<Integer>>() {});
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Number / 数字字符串 / 列表都接受（适配器自身也兼容这些 JSON 形态）；<=0 保持原语义。 */
+    private void requireVisibleIfPositive(Object value) {
+        if (value instanceof Iterable<?> list) {
+            for (Object item : list) {
+                requireVisibleIfPositive(item);
+            }
+            return;
+        }
+        if (value == null) {
+            return;
+        }
+        try {
+            int sysid = value instanceof Number n ? n.intValue() : Integer.parseInt(value.toString().trim());
+            if (sysid > 0) {
+                visibilityGuard.requireVisible(sysid);
+            }
+        } catch (NumberFormatException e) {
+            // 非数字的坏参数不在设备引用校验范围，留给适配器原路径报错。
+            log.trace("orchestration device ref is not an integer: {}", value, e);
+        }
     }
 
     /** 列出所有编排计划（limit 缺省 200、上限 2000）。 */

@@ -3,6 +3,7 @@ package io.aerofleet.cloud.mapping;
 import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.cloud.security.TenantVisibilityGuard;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -132,6 +133,11 @@ public class MappingController {
     @RequireRole(Role.OPERATOR)
     public Map<String, Object> createTask(@RequestBody CreateTaskRequest req) {
         validateCreateRequest(req);
+        // 服务入口兜底（复核 #476 的 Medium 项）：编排 MappingAdapter 直接同进程调用本方法，
+        // 不经过 HTTP @RequestBody advice，因此这里必须自己校验分配设备的租户可见性。
+        if (req.sysid != null) {
+            TenantVisibilityGuard.requireVisible(registry, req.sysid);
+        }
         MappingType type = parseType(req.type);
         MappingArea area = parseArea(req.area);
         double altitudeM = req.altitudeM != null ? req.altitudeM : 100.0;
