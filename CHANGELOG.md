@@ -1,5 +1,25 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(security): 本地开发栈凭据指纹黑名单 + LoRa 双适配器线格式一致性测试 + trivy 豁免归属
+
+2026-12-28 外部报告 P1 #6 / P2 #10 收口：
+
+- **本地开发栈凭据黑名单（P1 #6）**：根 `docker-compose.yml` 在 prod profile 下内置公开的开发凭据
+  （`compose-dev-*` / 测试 RSA 密钥对 / `aerofleet_dev_password`），长度达标且不带 `REPLACE_WITH_`
+  前缀，原来能绕过占位凭据门禁。`PlaceholderSecrets.rejectKnownDevLiterals` 按「前缀 `compose-dev-`
+  + 3 个 SHA-256 指纹」认出它们；`DeploymentSecretsGuard` 接入默认拒启；本地演示栈需显式设
+  `AEROFLEET_SECURITY_ALLOW_DEV_LITERALS=true`（根 docker-compose.yml 已设，仅此一处；占位串判定
+  不受该开关影响）。`DeploymentSecretsGuardTest` +6 例（含从 compose 读真实值验指纹）。
+- **check-deploy-secrets.sh 覆盖 compose**：新增 K 段——`deploy/` 与 `docker-compose.multi.yml`
+  不得出现 `compose-dev-` 或测试私钥片段；`allow-dev-literals` 只允许出现在根 `docker-compose.yml`
+  且必须为 true。`docs/deployment-guide.md` §2.2 补说明。
+- **LoRa 双适配器线格式一致性（P2 #10）**：新 `LoRaWireFormatConsistencyTest`（3 例）——
+  `mesh.LoRaTransportAdapter` 的分片字节可被 `comm.LoRaTransport` 重组（及反向），头布局
+  `[senderId|frameId|total|index]` 与 50 字节上限钉死（两份实现此前只有注释声称兼容）。
+- **trivy 豁免归属**：`.trivyignore.yaml` 11 条豁免补 `owner: security-line`；`TrivyIgnoreHygieneTest`
+  增「owner 非空」必检。
+- 计数：Java 6878→6887（cloud-backend 4582→4588、drone-sim 1385→1388）；CHANGELOG 387→388。
+
 ## [Unreleased] — docs(positioning): 对外第一页口径对齐白皮书 + 阶段事实门禁反向证据
 
 2026-12-28 收口 12-26/12-27 外部报告 P0 #4：对外第一页仍写「无人机智能操控系统 / 骨架 / 开源核心」，
@@ -4872,7 +4892,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-28 共有 387 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-28 共有 388 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5364,7 +5384,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 387 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 388 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

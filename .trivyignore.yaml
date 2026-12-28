@@ -3,7 +3,9 @@
 # **为什么这不是"把扫描关掉"**
 # 每条都必须带：① `paths` 限定到具体清单文件（不写 paths = 对全仓所有文件生效）；
 # ② `expired_at`（v0.70.0 源码 pkg/result/ignore.go:131-141 `Prune`：过期条目被剔除，
-#    发现自动回来判红——到期变红是设计目标，不是故障）；③ `statement` 写可达性证据。
+#    发现自动回来判红——到期变红是设计目标，不是故障）；③ `statement` 写可达性证据；
+# ④ `owner` 归属（2026-12-28，外部报告 P1 "11 条豁免统一到期无归属"）——到期前由该线复核/撤销。
+#    本仓当前统一为 `security-line`（安全线）。
 # 前提还由 `XsltViewReachabilityTest` 机器复核：将来有人加 XSLT 视图解析器或 `/**`
 # 视图映射，那条测试先红，逼着撤销本条目。
 #
@@ -11,6 +13,7 @@
 # 本仓跑的是 trivy-action@v0.36.0 内置的 trivy v0.70.0）。
 vulnerabilities:
   - id: CVE-2026-47884
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -29,6 +32,7 @@ vulnerabilities:
       ② 仓内引入任何 XSLT 视图解析或 /** 视图映射；③ 到期。
 
   - id: CVE-2026-47890
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -58,6 +62,7 @@ vulnerabilities:
       ② 仓内引入任何裸 @Controller 或把视图对象送进 SSE 流；③ 到期。
 
   - id: CVE-2026-59281
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -81,6 +86,7 @@ vulnerabilities:
       ② 仓内引入服务端模板引擎，或任何把 Errors 字段错误渲染成 HTML 的视图路径；③ 到期。
 
   - id: CVE-2026-47889
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -97,6 +103,7 @@ vulnerabilities:
       ② 仓内引入 spring-boot-starter-webflux 或 Jetty 12 适配器；③ 到期。
 
   - id: CVE-2026-59414
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -116,6 +123,7 @@ vulnerabilities:
 
 
   - id: CVE-2026-59313
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -136,6 +144,7 @@ vulnerabilities:
       ② 仓内引入 RouterFunction / ServerResponse 函数式 SSE 端点；③ 到期。
 
   - id: CVE-2026-59282
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -158,6 +167,7 @@ vulnerabilities:
       ② 仓内引入 @ModelAttribute / WebDataBinder 或复杂类型 @RequestParam 属性路径绑定；③ 到期。
 
   - id: CVE-2026-59276
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -179,6 +189,7 @@ vulnerabilities:
       ② 到期。
 
   - id: CVE-2026-59273
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -198,6 +209,7 @@ vulnerabilities:
       ② 仓内引入 ELRequestMatcher；③ 到期。
 
   - id: CVE-2026-47863
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
@@ -215,6 +227,7 @@ vulnerabilities:
       ② 仓内生产代码引入 Flux.bufferTimeout 调用；③ 到期。
 
   - id: CVE-2026-47857
+    owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
