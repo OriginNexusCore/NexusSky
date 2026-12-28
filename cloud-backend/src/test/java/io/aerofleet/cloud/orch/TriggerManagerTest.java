@@ -198,6 +198,7 @@ class TriggerManagerTest {
         ArgumentCaptor<PausePlanEvent> captor = ArgumentCaptor.forClass(PausePlanEvent.class);
         verify(eventPublisher).publishEvent(captor.capture());
         assertEquals(1L, captor.getValue().getPlanId());
+        assertEquals(PauseReason.EMERGENCY, captor.getValue().getPauseReason());
     }
 
     @Test
@@ -641,10 +642,96 @@ class TriggerManagerTest {
         // Act
         triggerManager.onStepComplete(new StepCompleteEvent(this, 1L, "step-1", "task-001"));
 
-        // Assert: PausePlanEvent 应使用 targetPlanId=99
+        // Assert: PausePlanEvent 应使用 targetPlanId=99，且暂停原因是 CONDITION（决策 1B）
         ArgumentCaptor<PausePlanEvent> captor = ArgumentCaptor.forClass(PausePlanEvent.class);
         verify(eventPublisher).publishEvent(captor.capture());
         assertEquals(99L, captor.getValue().getPlanId());
+        assertEquals(PauseReason.CONDITION, captor.getValue().getPauseReason());
+    }
+
+    // ==================== 决策 1B：暂停原因按事件 + 重叠应急不误恢复 ====================
+
+    @Test
+    @DisplayName("条件触发器暂停（CONDITION）的计划不因应急结束而恢复")
+    void conditionPausedPlanIsNotResumedByEmergencyEnd() {
+        stubPlansByStatus(PlanStatus.PAUSED, Arrays.asList(
+                tenantPlan(1L, PlanStatus.PAUSED, "[1]", 7, PauseReason.CONDITION),
+                tenantPlan(2L, PlanStatus.PAUSED, "[1]", 7, PauseReason.EMERGENCY)));
+
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, 7));
+
+        ArgumentCaptor<ResumePlanEvent> captor = ArgumentCaptor.forClass(ResumePlanEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertEquals(2L, captor.getValue().getPlanId());
+    }
+
+    @Test
+    @DisplayName("重叠应急：同租户还有在途应急时先结束的那场不恢复计划，最后一场结束才恢复")
+    void overlappingEmergencyEndDoesNotResumeUntilLastEnds() {
+        OrchestrationPlanEntity paused = tenantPlan(1L, PlanStatus.PAUSED, "[1]", 7, PauseReason.EMERGENCY);
+        TypedQuery<OrchestrationPlanEntity> runQuery = mock(TypedQuery.class);
+        when(runQuery.setParameter("status", PlanStatus.RUNNING)).thenReturn(runQuery);
+        when(runQuery.getResultList()).thenReturn(Collections.emptyList());
+        TypedQuery<OrchestrationPlanEntity> pausedQuery = mock(TypedQuery.class);
+        when(pausedQuery.setParameter("status", PlanStatus.PAUSED)).thenReturn(pausedQuery);
+        when(pausedQuery.getResultList()).thenReturn(Collections.singletonList(paused));
+        when(entityManager.createQuery(anyString(), eq(OrchestrationPlanEntity.class)))
+                .thenReturn(runQuery, runQuery, pausedQuery, pausedQuery);
+
+        // 租户 7 先后启动两场应急（100、101）
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 100L, Arrays.asList(1), 7));
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 101L, Arrays.asList(2), 7));
+
+        // 100 结束：101 仍覆盖租户 7 → 不恢复
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, 7));
+        verify(eventPublisher, never()).publishEvent(any(ResumePlanEvent.class));
+
+        // 101 结束：同域再无在途应急 → 恢复
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 101L, 7));
+        verify(eventPublisher, times(1)).publishEvent(any(ResumePlanEvent.class));
+    }
+
+    @Test
+    @DisplayName("他租户的在途应急不阻塞本租户应急结束后的恢复")
+    void otherTenantActiveEmergencyDoesNotBlockResume() {
+        OrchestrationPlanEntity paused = tenantPlan(1L, PlanStatus.PAUSED, "[1]", 7, PauseReason.EMERGENCY);
+        TypedQuery<OrchestrationPlanEntity> runQuery = mock(TypedQuery.class);
+        when(runQuery.setParameter("status", PlanStatus.RUNNING)).thenReturn(runQuery);
+        when(runQuery.getResultList()).thenReturn(Collections.emptyList());
+        TypedQuery<OrchestrationPlanEntity> pausedQuery = mock(TypedQuery.class);
+        when(pausedQuery.setParameter("status", PlanStatus.PAUSED)).thenReturn(pausedQuery);
+        when(pausedQuery.getResultList()).thenReturn(Collections.singletonList(paused));
+        when(entityManager.createQuery(anyString(), eq(OrchestrationPlanEntity.class)))
+                .thenReturn(runQuery, pausedQuery);
+
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 200L, Arrays.asList(1), 8));
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, 7));
+
+        verify(eventPublisher, times(1)).publishEvent(any(ResumePlanEvent.class));
+    }
+
+    @Test
+    @DisplayName("全局应急仍在途时，租户应急结束不恢复该租户计划；全局应急结束后才恢复")
+    void globalActiveEmergencyBlocksTenantEndResume() {
+        OrchestrationPlanEntity paused = tenantPlan(1L, PlanStatus.PAUSED, "[1]", 7, PauseReason.EMERGENCY);
+        TypedQuery<OrchestrationPlanEntity> runQuery = mock(TypedQuery.class);
+        when(runQuery.setParameter("status", PlanStatus.RUNNING)).thenReturn(runQuery);
+        when(runQuery.getResultList()).thenReturn(Collections.emptyList());
+        TypedQuery<OrchestrationPlanEntity> pausedQuery = mock(TypedQuery.class);
+        when(pausedQuery.setParameter("status", PlanStatus.PAUSED)).thenReturn(pausedQuery);
+        when(pausedQuery.getResultList()).thenReturn(Collections.singletonList(paused));
+        when(entityManager.createQuery(anyString(), eq(OrchestrationPlanEntity.class)))
+                .thenReturn(runQuery, pausedQuery, pausedQuery);
+
+        triggerManager.onEmergencyStart(new EmergencyStartEvent(this, 300L, Arrays.asList(1), null));
+
+        // 租户 7 的应急（100）结束：全局应急 300 仍覆盖租户 7 → 不恢复
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 100L, 7));
+        verify(eventPublisher, never()).publishEvent(any(ResumePlanEvent.class));
+
+        // 全局应急 300 结束 → 恢复
+        triggerManager.onEmergencyEnd(new EmergencyEndEvent(this, 300L, null));
+        verify(eventPublisher, times(1)).publishEvent(any(ResumePlanEvent.class));
     }
 
     // ==================== 辅助方法 ====================

@@ -453,15 +453,18 @@ public class OrchestrationPlanService {
     @EventListener
     @Transactional
     public void onPausePlan(PausePlanEvent event) {
-        log.info("onPausePlan: planId={}, reason={}", event.getPlanId(), event.getReason());
+        log.info("onPausePlan: planId={}, reason={}, pauseReason={}",
+                event.getPlanId(), event.getReason(), event.getPauseReason());
         Optional<OrchestrationPlanEntity> opt = planRepository.findById(event.getPlanId());
         if (opt.isPresent()) {
             OrchestrationPlanEntity plan = opt.get();
             if (plan.getStatus() == PlanStatus.RUNNING) {
                 plan.setStatus(PlanStatus.PAUSED);
-                plan.setPauseReason(PauseReason.EMERGENCY);
+                // 2026-12-29 决策 1B：按事件携带的原因落库（应急=EMERGENCY / 条件触发器=CONDITION），
+                // 不再一律写死 EMERGENCY——否则被触发器暂停的计划会被应急结束误恢复。
+                plan.setPauseReason(event.getPauseReason());
                 planRepository.save(plan);
-                log.info("计划 {} 已暂停（应急）", event.getPlanId());
+                log.info("计划 {} 已暂停（{}）", event.getPlanId(), event.getPauseReason());
             }
         }
     }

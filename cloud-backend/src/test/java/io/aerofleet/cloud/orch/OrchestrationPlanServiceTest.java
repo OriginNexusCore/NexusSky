@@ -5,6 +5,7 @@ import io.aerofleet.cloud.orch.entity.ConditionTriggerEntity;
 import io.aerofleet.cloud.orch.entity.OrchestrationPlanEntity;
 import io.aerofleet.cloud.orch.entity.TaskStepEntity;
 import io.aerofleet.cloud.orch.enums.ModuleType;
+import io.aerofleet.cloud.orch.enums.PauseReason;
 import io.aerofleet.cloud.orch.enums.PlanStatus;
 import io.aerofleet.cloud.orch.enums.StepAction;
 import io.aerofleet.cloud.orch.enums.StepStatus;
@@ -778,7 +779,7 @@ class OrchestrationPlanServiceTest {
     // ==================== onPausePlan / onResumePlan 事件 ====================
 
     @Test
-    @DisplayName("onPausePlan RUNNING 计划暂停")
+    @DisplayName("onPausePlan RUNNING 计划暂停，pauseReason 按事件携带（EMERGENCY）")
     void onPausePlanRunningTransitionsToPaused() {
         // Arrange
         OrchestrationPlanEntity plan = buildPlan(1L, PlanStatus.RUNNING, "[1]");
@@ -786,10 +787,27 @@ class OrchestrationPlanServiceTest {
         when(planRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         // Act
-        service.onPausePlan(new PausePlanEvent(this, 1L, "应急暂停"));
+        service.onPausePlan(new PausePlanEvent(this, 1L, "应急暂停", PauseReason.EMERGENCY));
 
         // Assert
         assertEquals(PlanStatus.PAUSED, plan.getStatus());
+        assertEquals(PauseReason.EMERGENCY, plan.getPauseReason());
+    }
+
+    @Test
+    @DisplayName("onPausePlan 条件触发器暂停落 CONDITION（不再一律写死 EMERGENCY，决策 1B）")
+    void onPausePlanTriggerPauseUsesConditionReason() {
+        // Arrange
+        OrchestrationPlanEntity plan = buildPlan(1L, PlanStatus.RUNNING, "[1]");
+        when(planRepository.findById(1L)).thenReturn(Optional.of(plan));
+        when(planRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        // Act：触发器 PAUSE_PLAN 走的事件携带 CONDITION
+        service.onPausePlan(new PausePlanEvent(this, 1L, "Trigger trig-1", PauseReason.CONDITION));
+
+        // Assert：若仍写死 EMERGENCY，应急结束时这场计划会被误恢复
+        assertEquals(PlanStatus.PAUSED, plan.getStatus());
+        assertEquals(PauseReason.CONDITION, plan.getPauseReason());
     }
 
     @Test
@@ -800,7 +818,7 @@ class OrchestrationPlanServiceTest {
         when(planRepository.findById(1L)).thenReturn(Optional.of(plan));
 
         // Act
-        service.onPausePlan(new PausePlanEvent(this, 1L, "应急暂停"));
+        service.onPausePlan(new PausePlanEvent(this, 1L, "应急暂停", PauseReason.EMERGENCY));
 
         // Assert
         assertEquals(PlanStatus.DRAFT, plan.getStatus());

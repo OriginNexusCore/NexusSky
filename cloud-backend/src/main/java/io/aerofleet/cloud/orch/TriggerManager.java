@@ -69,6 +69,17 @@ public class TriggerManager {
     /** 定时触发器上次触发时间缓存：triggerId → 上次触发的毫秒时间戳 */
     private final ConcurrentHashMap<String, Long> timerLastFired = new ConcurrentHashMap<>();
 
+    /**
+     * 在途应急登记：planId → 应急归属租户（null=全局应急）。
+     * <p>2026-12-29 决策 1B：应急结束时要判断「该计划归属的租户域是否仍有另一场在途应急覆盖」，
+     * 有则不得恢复——否则重叠应急中先结束的一场会把另一场仍占用的计划错误恢复。
+     * 进程内状态（单副本部署；重启后清空，退化为旧行为）。</p>
+     */
+    private final ConcurrentHashMap<Long, ActiveEmergency> activeEmergencies = new ConcurrentHashMap<>();
+
+    /** 在途应急条目（planId + 归属租户；tenantId=null 表示全局应急）。 */
+    private record ActiveEmergency(long planId, Integer tenantId) {}
+
     public TriggerManager(EntityManager entityManager,
                           ApplicationEventPublisher eventPublisher,
                           ObjectMapper objectMapper) {
@@ -95,6 +106,12 @@ public class TriggerManager {
         log.info("onEmergencyStart: planId={}, droneIds={}, tenantId={}",
                 event.getPlanId(), event.getDroneIds(), event.getTenantId());
 
+        // 2026-12-29 决策 1B：先登记在途应急，供 onEmergencyEnd 判断是否仍有重叠应急覆盖目标租户域
+        if (event.getPlanId() != null) {
+            activeEmergencies.put(event.getPlanId(),
+                    new ActiveEmergency(event.getPlanId(), event.getTenantId()));
+        }
+
         Set<Integer> emergencyDroneIds = new HashSet<>(event.getDroneIds());
         if (emergencyDroneIds.isEmpty()) {
             log.warn("onEmergencyStart: empty droneIds, skipping");
@@ -115,22 +132,24 @@ public class TriggerManager {
                         plan.getPlanId(), intersection);
                 eventPublisher.publishEvent(
                         new PausePlanEvent(this, plan.getPlanId(),
-                                "Emergency start: resource overlap with emergency plan " + event.getPlanId()));
+                                "Emergency start: resource overlap with emergency plan " + event.getPlanId(),
+                                PauseReason.EMERGENCY));
             }
         }
     }
 
     /**
-     * 监听应急结束事件，恢复因应急暂停的计划（{@code pauseReason=EMERGENCY}；手动暂停的不受影响）。
+     * 监听应急结束事件，恢复因应急暂停的计划（{@code pauseReason=EMERGENCY}；手动暂停 / 条件触发暂停的不受影响）。
      * <p>
      * 限同租户域（口径-7）。2026-12-27 之前这里遍历<b>全部租户</b>的 PAUSED 计划：A 租户结束
      * 一场应急，B 租户因自己仍在进行的应急而暂停的计划会被一并恢复运行。
      * <p>
+     * 2026-12-29 决策 1B：同域重叠应急——若该计划归属的租户域仍有<b>另一场在途应急</b>覆盖
+     * （同租户的另一场，或全局应急），本场结束不恢复该计划；等最后一场同域应急结束才恢复。
+     * 在途登记的边界：进程内（单副本部署），重启后清空，退化为旧行为（有结束事件即尝试恢复）。
+     * <p>
      * 注意 {@link ResumePlanEvent} 的监听方 {@code OrchestrationPlanService.onResumePlan} 会把计划
-     * 置回 RUNNING 并推进步骤——这里是<b>自动恢复</b>（旧注释写的「不自动恢复、由操作员手动恢复」
-     * 与实现不符）。租户内「是哪一场应急暂停了我」尚未区分，重叠应急时先结束的那场会把另一场
-     * 仍占用的计划也恢复；这是已登记的待裁决项，见
-     * docs/decisions-2026-12-27-tenant-surface-hardening.md §7.6。
+     * 置回 RUNNING 并推进步骤——这里是<b>自动恢复</b>。
      *
      * @param event 应急结束事件
      */
@@ -139,16 +158,40 @@ public class TriggerManager {
     public void onEmergencyEnd(EmergencyEndEvent event) {
         log.info("onEmergencyEnd: planId={}, tenantId={}", event.getPlanId(), event.getTenantId());
 
-        // 只恢复因应急暂停的计划（pauseReason=EMERGENCY），手动暂停的计划不受影响
+        // 本场应急已结束：先注销在途登记，再判断还有没有别的在途应急覆盖目标计划
+        if (event.getPlanId() != null) {
+            activeEmergencies.remove(event.getPlanId());
+        }
+
+        // 只恢复因应急暂停的计划（pauseReason=EMERGENCY），手动 / 条件触发暂停的计划不受影响
         List<OrchestrationPlanEntity> pausedPlans = findPlansByStatus(PlanStatus.PAUSED);
         for (OrchestrationPlanEntity plan : pausedPlans) {
             if (plan.getPauseReason() != PauseReason.EMERGENCY
                     || !inScope(event.getTenantId(), plan.getTenantId())) {
                 continue; // 非应急暂停，或他租户 / 未归属的计划——不因这场应急结束而恢复
             }
+            if (hasActiveEmergencyCovering(plan.getTenantId())) {
+                log.info("onEmergencyEnd: plan {} 仍被在途应急覆盖（active={}），暂不恢复",
+                        plan.getPlanId(), activeEmergencies.size());
+                continue;
+            }
             log.info("onEmergencyEnd: resuming emergency-paused plan {}", plan.getPlanId());
             eventPublisher.publishEvent(new ResumePlanEvent(this, plan.getPlanId()));
         }
+    }
+
+    /**
+     * 该计划归属的租户域是否仍被某场在途应急覆盖：全局应急（tenantId=null）覆盖所有租户；
+     * 租户应急只覆盖同租户；未归属计划（planTenant=null）只被全局应急覆盖。
+     */
+    private boolean hasActiveEmergencyCovering(Integer planTenant) {
+        for (ActiveEmergency active : activeEmergencies.values()) {
+            if (active.tenantId() == null
+                    || (planTenant != null && planTenant.equals(active.tenantId()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -362,8 +405,10 @@ public class TriggerManager {
         switch (action) {
             case PAUSE_PLAN:
                 log.info("executeAction: PAUSE_PLAN for plan {}", targetPlanId);
+                // 决策 1B：条件触发器暂停落 CONDITION，不再是 EMERGENCY——否则会被应急结束误恢复
                 eventPublisher.publishEvent(
-                        new PausePlanEvent(this, targetPlanId, "Trigger " + trigger.getTriggerId()));
+                        new PausePlanEvent(this, targetPlanId, "Trigger " + trigger.getTriggerId(),
+                                PauseReason.CONDITION));
                 break;
             case RESUME_PLAN:
                 log.info("executeAction: RESUME_PLAN for plan {}", targetPlanId);
