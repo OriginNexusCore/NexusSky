@@ -171,12 +171,22 @@ jobs:
       # release profile（sdk-java/pom.xml）里带 maven-gpg-plugin 与 distributionManagement；
       # 凭据走 ~/.m2/settings.xml（凭据不进 pom、不进命令行 ⇒ 不出现在进程列表里）。
       - name: Write Maven settings for release repository
+        id: maven-creds
         shell: bash
         env:
           MAVEN_REPO_USERNAME: ${{ secrets.MAVEN_REPOSITORY_USERNAME }}
           MAVEN_REPO_PASSWORD: ${{ secrets.MAVEN_REPOSITORY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${MAVEN_REPO_USERNAME}" ] || [ -z "${MAVEN_REPO_PASSWORD}" ]; then
+            # 2026-12-29：Maven Central / Sonatype 凭据是**可选**的（只有要把 SDK 发到 Maven Central
+            # 才需要；注册 central.sonatype.com 并验证 groupId namespace 才拿得到）。
+            # 缺凭据时不判红、跳过 deploy——GitHub Release 附件 + SBOM 照常产出（PyPI 仍人工）。
+            echo "::warning::未配置 MAVEN_REPOSITORY_USERNAME / MAVEN_REPOSITORY_PASSWORD —— 跳过 Maven 仓库 deploy；本次只产出 GitHub Release 附件 + SBOM。"
+            echo "have_creds=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "have_creds=true" >> "$GITHUB_OUTPUT"
           mkdir -p ~/.m2
           cat > ~/.m2/settings.xml <<EOF
           <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
@@ -191,6 +201,8 @@ jobs:
           EOF
 
       - name: Sign and deploy to Maven repository
+        # 缺 Maven 凭据时上一步置 have_creds=false ⇒ 本步跳过（不强求 Sonatype 账号）
+        if: steps.maven-creds.outputs.have_creds == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -198,7 +210,7 @@ jobs:
             -Dgpg.keyname="${GPG_KEY_ID}" \
             -Dgpg.passphrase="${GPG_PASSPHRASE}" \
             -Drelease.repository.id="${REPO_ID}" \
-            -Drelease.repository.url="${REPO_URL}"
+            -Drelease.repository.url="${REPO_URL:-https://s01.oss.sonatype.org/service/local/staging/deploy/maven2/}"
 
       # ===== 6. SBOM（CycloneDX）=====
       # 复用 ci.yml 里已钉版本的 trivy-action（v0.36.0），不引入新的 action 供应链面。
