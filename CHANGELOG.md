@@ -17,6 +17,15 @@
 
 ## [Unreleased]
 
+### chore(cleanup) — 删除 7 个零引用孤儿类（约 1,100 行死代码）
+
+2026-12-30 收口 12-27 报告 P2 项 10 的孤儿类部分（调查员静态粗筛「9 个真孤儿候选，6 个集中 drone-sim/sat 与 terrain」）：
+
+- 自查确认（全仓精确词引用 0：Java main/test、resources、脚本、文档均无引用；非 Spring Bean/反射入口）后删除 7 个文件：`drone-sim/.../sat/AdaptiveHysteresis.java`(125)、`sat/SatLinkQualityPredictor.java`(208)、`terrain/DynamicObstacleModel.java`(297)、`terrain/TerrainFollowingMode.java`(194)、`terrain/MachineToMachineRf.java`(84)、`terrain/TerrainAdaptConfig.java`(43)；`cloud-backend/.../surveillance/PtzCommand.java`(152，旧 PTZ 字符串命令 DTO，已由 Gb28181PtzCommand/OnvifPtzCommands 取代)。
+- 未动的同名零引用类：Spring `@RestController`/`@Component`/`@Configuration` 类（由容器/HTTP 路由装配，不是孤儿）；`docs/persistence-and-dead-surface-audit.md` 对 `AdaptiveHysteresis#getHysteresisMs` 的「保留」是 2026-10 审计历史记录（类已删，不改写历史文档）。
+- 验证：`mvn -B -o -pl drone-sim -am test` **1388 绿**；cloud-backend 编译 + 602 相关测试（Gb28181/Onvif/Surveillance/ApiKey/Auth）绿。无测试改动（Java 6920 / cloud-backend 4621 不变）。
+- 关注：删 `PtzCommand` 触及 surveillance 包 → PR 的 mutation-gate 会跑；该类原本无测试覆盖（NO_COVERAGE 变异体），删除后 surveillance 变异分数应不降（total 缩水必须 <5%，由门禁判定）。
+
 ### chore(tooling) — gen-doc-counts.py：四道计数门禁的输出统一解析、按行订正文档计数
 
 2026-12-30 收口 12-27 报告 P2 项 9 的「计数生成化」（`gen-doc-counts.py`）：
