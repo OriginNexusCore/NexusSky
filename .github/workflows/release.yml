@@ -215,15 +215,43 @@ jobs:
       # ===== 6. SBOM（CycloneDX）=====
       # 复用 ci.yml 里已钉版本的 trivy-action（v0.36.0），不引入新的 action 供应链面。
       # 扫描对象是构建出来的 SDK 目录（jar + sources + javadoc）。
+      # 必须用 rootfs：trivy fs 按设计跳过 .jar/.war/.ear（只扫 pom.xml / 锁文件）。v1.0.8 首次
+      # tag 演练用 fs 扫 sdk-java/target，产出的 sbom.cdx.json 就是 components=[] 的空 SBOM
+      # （985 字节）；改 rootfs 后探针 run 52487304810 实测能扫到
+      # io.aerofleet:nexussky-sdk-java:1.0.8（首次会下载 trivy-java-db 到 trivy 缓存，
+      # 约 976 MiB / ~17s，之后 3 天内复用）。
       - name: Generate SBOM (CycloneDX)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          scan-type: fs
+          scan-type: rootfs
           scan-ref: sdk-java/target
           format: cyclonedx
           output: sbom.cdx.json
           trivy-config: trivy.yaml
           trivyignores: .trivyignore.yaml
+
+      # 空 SBOM 是静默失败（v1.0.8 演练里 JSON 合法、985 字节、只是 components=[]）——
+      # 出附件前硬断言非空：扫描对象选错 / 工具行为变化时宁可发布失败，也不发一份空 SBOM。
+      - name: Verify SBOM is non-empty
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+
+          with open("sbom.cdx.json", encoding="utf-8") as handle:
+              data = json.load(handle)
+          components = data.get("components") or []
+          if not components:
+              print("SBOM 没有任何 components —— trivy 没扫到任何包（fs 模式按设计跳过 jar；必须用 rootfs）",
+                    file=sys.stderr)
+              sys.exit(1)
+          print("SBOM components:", len(components))
+          for component in components:
+              print("  -", component.get("type"), component.get("group"),
+                    component.get("name"), component.get("version"))
+          PY
 
       # ===== 7. GitHub Release =====
       - name: Create GitHub Release

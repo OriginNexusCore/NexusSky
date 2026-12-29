@@ -28,7 +28,11 @@ profile 内、默认构建不解析它），所以「发布配置缺失」在 CI
 6. 镜像仓库前缀三处一致，且都是 CI 实际推送的仓库
    （通用生产 compose 原先只写 `nexussky/<模块>` ⇒ 去 Docker Hub 拉一个从未发布过的镜像）；
 7. release notes 由 `scripts/extract-release-notes.py` 提取
-   （原内嵌 awk 用带 v 的 tag 去匹配不带 v 的 `## [X.Y.Z]` 小节，从未命中过）。
+   （原内嵌 awk 用带 v 的 tag 去匹配不带 v 的 `## [X.Y.Z]` 小节，从未命中过）；
+8. master 推送的镜像做 cosign keyless 签名（id-token: write + 钉版本的 cosign-installer）；
+9. 缺 Maven Central 凭据时跳过 deploy（`have_creds=false` 分支 + deploy 步骤的 if 门）；
+10. SBOM 步骤用 `scan-type: rootfs` 且带「SBOM 非空」硬断言
+   （v1.0.8 演练：trivy fs 按设计跳过 jar，产出 components=[] 的空 SBOM，JSON 合法所以静默通过）。
 
 用法：
     python scripts/check-release-config.py [--root .] [--self-test]
@@ -229,6 +233,24 @@ def check_image_signing(root, problems):
                         " ⇒ 推上的镜像没有签名")
 
 
+def check_sbom(workflow_text, problems):
+    """第 10 项（2026-12-29 首次 tag 演练补）：release 的 SBOM 必须真的扫到包，且非空。
+
+    v1.0.8 演练（2026-12-29）实测：SBOM 步骤用 `scan-type: fs` 扫 `sdk-java/target`，产出的是
+    components=[] 的空 SBOM（985 字节，JSON 合法所以静默通过）。根因：trivy fs 按设计跳过
+    .jar/.war/.ear（只扫 pom.xml / 锁文件）；jar 要用 rootfs 扫。改 rootfs 后 runner 探针
+    （run 52487304810）扫到 library io.aerofleet:nexussky-sdk-java:1.0.8。门禁钉两件事：
+    ① scan-type 必须是 rootfs；② 必须有「SBOM 非空」硬断言步骤（挡住下一次静默空 SBOM）。
+    """
+    if "scan-type: rootfs" not in workflow_text:
+        problems.append(f"{WORKFLOW} 的 SBOM 步骤不是 rootfs 扫描"
+                        " ⇒ trivy fs 按设计跳过 .jar/.war/.ear，扫 sdk-java/target 只会产出"
+                        " components=[] 的空 SBOM（v1.0.8 演练实证）")
+    if "Verify SBOM is non-empty" not in workflow_text or "components" not in workflow_text:
+        problems.append(f"{WORKFLOW} 缺「SBOM 非空」硬断言步骤"
+                        " ⇒ 空 SBOM（components=[]）会静默挂到 GitHub Release")
+
+
 def collect(root):
     problems = []
 
@@ -295,6 +317,7 @@ def collect(root):
     check_registry_consistency(root, problems)
     check_notes_extraction(root, wtext, problems)
     check_image_signing(root, problems)
+    check_sbom(wtext, problems)
     # 2026-12-29：Maven Central 凭据可选——缺凭据时必须跳过 deploy（不判红），不能把 tag 发布卡死
     if "steps.maven-creds.outputs.have_creds == 'true'" not in wtext:
         problems.append(f"{WORKFLOW} 的 deploy 步骤缺「缺凭据跳过」把关"
@@ -313,7 +336,7 @@ def check(root):
             print("  - " + p, file=sys.stderr)
         return 1
     print("发布配置齐备（release profile + gpg + distributionManagement + release.yml 接线 + "
-          "等待窗口 + 镜像仓库一致 + notes 提取 + 镜像签名）")
+          "等待窗口 + 镜像仓库一致 + notes 提取 + 镜像签名 + SBOM rootfs/非空）")
     return 0
 
 
@@ -331,6 +354,16 @@ PROFILE_WITHOUT_DM = ("<project><profiles><profile><id>release</id>"
                       "</profile></profiles></project>")
 POLL_LOOP = "          for attempt in $(seq 1 240); do\n            sleep 20\n          done\n"
 NOTES_STEP = '      - run: python3 scripts/extract-release-notes.py --tag "${TAG}"\n'
+SBOM_STEP = ("      - uses: aquasecurity/trivy-action@v0.36.0\n"
+             "        with:\n"
+             "          scan-type: rootfs\n"
+             "          scan-ref: sdk-java/target\n")
+SBOM_GUARD_STEP = ("      - name: Verify SBOM is non-empty\n"
+                   "        run: |\n"
+                   "          python3 - <<'PY'\n"
+                   "          import json\n"
+                   "          assert json.load(open(\"sbom.cdx.json\")).get(\"components\")\n"
+                   "          PY\n")
 GOOD_WORKFLOW = ("jobs:\n"
                  "  verify-ci:\n"
                  "    name: Verify CI on tag commit\n"
@@ -353,8 +386,7 @@ GOOD_WORKFLOW = ("jobs:\n"
                  "      - name: deploy\n"
                  "        if: steps.maven-creds.outputs.have_creds == 'true'\n"
                  "        run: mvn deploy\n"
-                 + NOTES_STEP +
-                 "      - uses: aquasecurity/trivy-action@v0.36.0\n")
+                 + NOTES_STEP + SBOM_STEP + SBOM_GUARD_STEP)
 
 
 def _write(path, text):
@@ -568,6 +600,16 @@ def self_test():
         _make_repo(root)
         _write(wf_path, GOOD_WORKFLOW.replace("have_creds=false", "have_creds=true"))
         results.append(_expect(collect(root), "have_creds=false", "缺凭据分支缺失必须拦下"))
+
+        # ---- 第 10 项：SBOM 必须 rootfs 且带非空断言（v1.0.8 演练：fs 产出空 SBOM）----
+        _make_repo(root)
+        _write(wf_path, GOOD_WORKFLOW.replace("scan-type: rootfs", "scan-type: fs"))
+        results.append(_expect(collect(root), "不是 rootfs 扫描",
+                               "SBOM 改回 fs（空 SBOM）必须拦下"))
+
+        _make_repo(root)
+        _write(wf_path, GOOD_WORKFLOW.replace(SBOM_GUARD_STEP, ""))
+        results.append(_expect(collect(root), "SBOM 非空", "去掉 SBOM 非空断言步骤必须拦下"))
 
     good = all(results)
     print("self-check OK" if good else "self-check FAILED")

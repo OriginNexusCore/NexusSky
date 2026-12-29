@@ -1,5 +1,26 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(release): 首次 tag 发布演练（v1.0.8 成功）+ 修空 SBOM（fs→rootfs + 非空断言）
+
+2026-12-29 首次 tag 触发发布演练：tag `v1.0.8` → `9c6543e9`（master CI run 52475809806 success），
+`release.yml` run 52484364311 全流程 success——verify-ci 首轮命中 → 版本对齐 1.0.8 → Java SDK 构建
+→ Python SDK 构包 → GPG 导入 → 缺 Maven Central 凭据跳过 deploy（`::warning::`）→ SBOM → GitHub
+Release v1.0.8（附件 6 个：jar / sources / javadoc / whl / tar.gz / sbom.cdx.json；release notes
+由 `extract-release-notes.py` 取 CHANGELOG `## [1.0.8]` 小节）。演练同时揪出一处静默缺陷并修复：
+
+- **空 SBOM**：`Generate SBOM (CycloneDX)` 用 `scan-type: fs` 扫 `sdk-java/target`——trivy fs 按设计
+  跳过 .jar/.war/.ear（只扫 pom.xml / 锁文件），产出的 `sbom.cdx.json` 是 components=[] 的空 SBOM
+  （985 字节，JSON 合法所以静默通过；v1.0.8 Release 附件里就是这份）。
+- **修复**：`scan-type: rootfs`（trivy 口径：jar 用 rootfs 扫；runner 探针 run 52487304810 实测扫到
+  `library io.aerofleet:nexussky-sdk-java:1.0.8`；rootfs 首次会下载 trivy-java-db ~976 MiB 到
+  trivy 缓存，3 天内复用）；新增 `Verify SBOM is non-empty` 步骤——出附件前断言 components 非空，
+  空 SBOM 直接 exit 1。
+- **门禁**：`scripts/check-release-config.py` 第 10 项（必须 `scan-type: rootfs` + 必须有
+  「SBOM 非空」断言步骤）+ 自测 2 例；docstring 检查项补 8–10。
+- **文档**：`docs/release-runbook.md` §6 首次演练记录（v1.0.8 结果、跳过 deploy 时无 `.asc` 附件、
+  SBOM 只列 SDK 自身 jar）、§7 核对项修正。
+- 计数：无测试改动（Java / 前端计数不变）；CHANGELOG 小节 395→396。
+
 ## [1.0.8] — 首次 tag 触发的端到端发布（release.yml）：v1.0.7 之后 336 commits（租户面收口 / 协议栈 / 持久化 / 门禁）
 
 2026-12-29。发布基点：`87f0b2cd`（2026-12-29 推送 origin/master）。判定口径：v1.0.7..v1.0.8 =
@@ -5087,7 +5108,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-29 共有 395 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-29 共有 396 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（各 tag 均为
 
@@ -5581,7 +5602,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 395 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 396 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
