@@ -166,17 +166,24 @@ cosign verify ghcr.io/originnexuscore/nexussky/cloud-backend:sha-<short> \
    > `::warning::`（本次只产出 GitHub Release 附件 + SBOM，PyPI 产物照旧由步骤 3 的风格构建并挂附件）；要发
    > Maven Central 时才需要配齐（Sonatype 账号 + `io.aerofleet` namespace）。`MAVEN_REPOSITORY_URL` 未设时用
    > pom 默认的 OSSRH staging 地址（不再以空串覆盖）。
-3. **SBOM（CycloneDX）**：`trivy-action@v0.36.0` 扫 `sdk-java/target`（jar + sources + javadoc）。
+3. **SBOM（CycloneDX）**：`trivy-action@v0.36.0` **以 `scan-type: rootfs`** 扫 `sdk-java/target`（jar + sources + javadoc）。
+   > 2026-12-29 演练修：`fs` 模式按设计跳过 .jar/.war/.ear（只扫 pom.xml / 锁文件），v1.0.8 首次演练产出的
+   > 就是 components=[] 的空 SBOM（985 字节）；改 rootfs 后扫到 `io.aerofleet:nexussky-sdk-java:1.0.8`
+   > （首次下载 trivy-java-db ~976 MiB 到 trivy 缓存，3 天内复用）。随后的 `Verify SBOM is non-empty`
+   > 步骤会断言 components 非空——空 SBOM 直接让发布失败。
 4. **GitHub Release**：notes 取 `CHANGELOG.md` 里 `## [X.Y.Z]` 小节（`scripts/extract-release-notes.py`，
-   版本号按字面匹配、带自测），没有该小节则回退 `--generate-notes`；上传 jar/asc/sdk-python/sbom。
-   > CHANGELOG 目前只有 `[Unreleased]` 小节、没有版本小节，所以首次发版前需要先把要发布的内容
-   > 整理成一个 `## [X.Y.Z]` 小节（或接受自动汇总的 notes）。
+   版本号按字面匹配、带自测），没有该小节则回退 `--generate-notes`；上传 jar/sources/javadoc + sdk-python
+   （whl/tar.gz）+ sbom。`.asc` 只有 deploy 步骤真跑（配了 Maven 凭据）时才产出。
+   > 2026-12-29 起 CHANGELOG 已有 `## [1.0.8]` 版本小节（首次演练）；后续发版同样先补对应
+   > `## [X.Y.Z]` 小节，否则回退 `--generate-notes` 自动汇总。
 
-> ⚠ **这条发布链从未端到端跑通**（2026-12-27 核实：`gh run list --workflow release.yml` 为空、
-> `gh release list` 为空、仓库级 variables/secrets 均为 0）。**2026-12-29 更新**：GPG 三件套已写入仓库
-> secrets（本机 2026-09-25 生成的 key `7D28266FB71FA767`，无口令；GPG_PASSPHRASE 为占位值）；
-> Maven Central 凭据可选（缺则 deploy 自动跳过）。首次真发版前仍需：把待发布内容整理成 `## [X.Y.Z]` 小节、
-> 打一个演练 tag 走完全程。
+> ✅ **首次端到端演练已完成（2026-12-29，v1.0.8）**：tag `v1.0.8` → `9c6543e9`；`release.yml`
+> run 52484364311 success（verify-ci 首轮命中 → 版本对齐 1.0.8 → 构建 → GPG 导入 → 缺 Maven 凭据
+> 跳过 deploy（`::warning::`）→ SBOM → GitHub Release v1.0.8，6 个附件 + notes 取 CHANGELOG
+> `## [1.0.8]`）。演练暴露并已修：SBOM 曾为空（见上文步骤 3）。**已知限制**：跳过 deploy 时没有
+> `.asc` 签名附件（maven-gpg-plugin 在 deploy 步骤内）；SBOM 只列 SDK 自身 jar（rootfs 扫 jar）。
+> GPG 三件套已在仓库 secrets（key `7D28266FB71FA767`，无口令；GPG_PASSPHRASE 为占位值）；
+> Maven Central 凭据可选（缺则 deploy 自动跳过）。
 
 > SDK 发布细节（旧流程为何废弃、`publish-maven.sh` 与 `-P release` 的关系）见
 > [`docs/RELEASE.md`](RELEASE.md)；本文只做流程索引。
@@ -185,7 +192,10 @@ cosign verify ghcr.io/originnexuscore/nexussky/cloud-backend:sha-<short> \
 
 ## 7. 发布后核对
 
-- [ ] `gh release view <TAG>` 存在，assets 齐全（jar、asc、sdk-python、sbom）。
+- [ ] `gh release view <TAG>` 存在，assets 齐全：`nexussky-sdk-java-<ver>.jar` / `-sources.jar` /
+  `-javadoc.jar`、`aerofleet_sdk-<ver>.whl` / `.tar.gz`、`sbom.cdx.json`（`.asc` 仅在配了 Maven 凭据、
+  deploy 真跑时才有）。
+- [ ] `sbom.cdx.json` 的 `components` 非空（`Verify SBOM is non-empty` 步骤已强制；人工复核看附件不是 ~1 KB 空壳）。
 - [ ] 三镜像的 `sha-<short>` 标签已推（`docker buildx imagetools inspect` 或注册表 UI）。
 - [ ] 生产 compose 的 `NEXUSSKY_IMAGE_TAG` 指向本次 `sha-<short>`。
 - [ ] `Security Scan` 在该次 master push 上绿（npm audit 无 high+ 未豁免、Trivy 无 CRITICAL/HIGH）。
