@@ -986,8 +986,9 @@ NexusSky/
   `utils/schedulingFrames.js` 纯函数并直测——与第二批"先把与 React 无关的逻辑抽出来
   再测"的做法一致）。
   覆盖率阈值**已设**（2026-11-27，#144）：`vitest.config.js` 从
-  `gcs-web/coverage-threshold.json` 读全局阈值（lines 45 / statements 40 /
-  functions 30 / branches 30，即实测向下取整到 5%），CI 的 `Coverage gate
+  `gcs-web/coverage-threshold.json` 读全局阈值（lines 45 / statements 45 /
+  functions 35 / branches 35，即实测向下取整到 5%；2026-12-29 按 CI 实测
+  49.86 / 48.20 / 38.49 / 35.82 把 statements/functions/branches 抬到 policy 地板），CI 的 `Coverage gate
   (vitest)` 步骤实测低于声明即构建失败；`scripts/check-frontend-coverage-threshold.py`
   另核对「声明阈值 == floor(实测/5)*5」，与 Java 侧
   `ci-coverage-threshold.sh` 同源职责，防止「实测涨、门槛不动」让门禁慢慢失效。

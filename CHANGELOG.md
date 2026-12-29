@@ -1,5 +1,19 @@
 # NexusSky 变更日志
 
+## [Unreleased] — ci(release): 镜像 cosign keyless 签名 + 前端覆盖率阈值抬到 policy 地板
+
+2026-12-29 收口 12-27 评估报告剩余的「能做的」两项（不依赖外部凭据）：
+
+- **镜像签名（cosign keyless）**：`.github/workflows/ci.yml` 的 `docker-build` job 加 `id-token: write`
+  + `sigstore/cosign-installer@v4.1.4` + 推完镜像后 `cosign sign --yes <digest>`（签不可变 digest、
+  仅 master push 路径；PR 只构建不推不签）。`docs/release-runbook.md` §5 补验签命令；
+  `scripts/check-release-config.py` 新增第 8 项检查（缺 id-token / 浮动 ref / 无 cosign sign 均拦，
+  带自测 3 例）；`docs/devops-enhancement-plan.md` D5/CD5 标注已补。
+- **前端覆盖率阈值抬到 policy 地板**：`gcs-web/coverage-threshold.json` statements 40→45、
+  functions 30→35、branches 30→35（lines 45 不变）——按上次 CI 实测 49.86 / 48.20 / 38.49 / 35.82
+  的 floor(实测/5)*5；README 阈值说明同步。
+- **计数**：无测试改动（Java 6920 / cloud-backend 4621 不变）；CHANGELOG 小节 393→394。
+
 ## [Unreleased] — fix(ws): 拓扑/灾害推送帧按租户域逐份渲染（PR-E）
 
 2026-12-29 PR-E（`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.11）收口 §7.8 遗留的 WS 跨租户泄露：
@@ -4990,7 +5004,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-29 共有 393 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-29 共有 394 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5482,7 +5496,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 393 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 394 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

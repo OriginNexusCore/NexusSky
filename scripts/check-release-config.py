@@ -202,6 +202,33 @@ def check_notes_extraction(root, workflow_text, problems):
         problems.append(f"{WORKFLOW} 调用的 {NOTES_SCRIPT} 不存在")
 
 
+def check_image_signing(root, problems):
+    """第 8 项（2026-12-29 补）：master 推镜像后必须做 cosign keyless 签名。
+
+    12-27 评估报告确认「镜像无 cosign 签名」是发布/供应链侧剩余缺口：镜像推上 GHCR 后没有任何
+    签名，部署方无法验证完整性与来源。签名做在 ci.yml 的 docker-build job（推送路径只在 master
+    push 触发），需要 id-token: write（keyless 走 GitHub OIDC）与钉完整版本的 cosign-installer。
+    """
+    ci_path = os.path.join(root, CI_WORKFLOW)
+    if not os.path.isfile(ci_path):
+        problems.append(f"缺 {CI_WORKFLOW} —— 无法确认镜像签名步骤")
+        return
+    body = _job_block(_read(ci_path), "docker-build")
+    if body is None:
+        problems.append(f"{CI_WORKFLOW} 里找不到 docker-build job ⇒ 无法确认镜像签名步骤")
+        return
+    if not re.search(r"^\s+id-token:\s*write\s*$", body, re.M):
+        problems.append(f"{CI_WORKFLOW} 的 docker-build job 缺 id-token: write"
+                        " ⇒ cosign keyless 签名拿不到 OIDC token")
+    if "sigstore/cosign-installer@v" not in body:
+        problems.append(f"{CI_WORKFLOW} 的 docker-build job 没有钉版本的 sigstore/cosign-installer")
+    elif re.search(r"cosign-installer@v\d+(?!\.)", body):
+        problems.append(f"{CI_WORKFLOW} 的 cosign-installer 用了浮动 ref（@vN）—— 应钉完整版本号")
+    if "cosign sign" not in body:
+        problems.append(f"{CI_WORKFLOW} 的 docker-build job 没有 cosign sign 步骤"
+                        " ⇒ 推上的镜像没有签名")
+
+
 def collect(root):
     problems = []
 
@@ -267,6 +294,7 @@ def collect(root):
     check_wait_window(wtext, problems)
     check_registry_consistency(root, problems)
     check_notes_extraction(root, wtext, problems)
+    check_image_signing(root, problems)
     return problems
 
 
@@ -278,7 +306,7 @@ def check(root):
             print("  - " + p, file=sys.stderr)
         return 1
     print("发布配置齐备（release profile + gpg + distributionManagement + release.yml 接线 + "
-          "等待窗口 + 镜像仓库一致 + notes 提取）")
+          "等待窗口 + 镜像仓库一致 + notes 提取 + 镜像签名）")
     return 0
 
 
@@ -330,8 +358,11 @@ def _make_repo(root, workflow=GOOD_WORKFLOW, compose_prefix="ghcr.io/example/",
     _write(os.path.join(root, SDK_POM), GOOD_PROFILE)
     _write(os.path.join(root, WORKFLOW), workflow)
     _write(os.path.join(root, CI_WORKFLOW),
-           "jobs:\n  docker-build:\n    steps:\n      - uses: docker/metadata-action@v5\n"
-           "        with:\n          images: " + ci_images + "\n")
+           "jobs:\n  docker-build:\n    permissions:\n      contents: read\n      packages: write\n"
+           "      id-token: write\n    steps:\n      - uses: docker/metadata-action@v5\n"
+           "        with:\n          images: " + ci_images + "\n"
+           "      - uses: sigstore/cosign-installer@v4.1.4\n"
+           "      - run: cosign sign --yes \"$REF\"\n")
     compose = "services:\n"
     for module in IMAGE_MODULES:
         compose += ("  " + module + ":\n"
@@ -497,6 +528,23 @@ def self_test():
         os.remove(os.path.join(root, NOTES_SCRIPT))
         results.append(_expect(collect(root), "调用的 " + NOTES_SCRIPT + " 不存在",
                                "调用的提取脚本不存在必须拦下"))
+
+        # ---- 第 8 项：镜像签名（cosign keyless）----
+        _make_repo(root)
+        _write(os.path.join(root, CI_WORKFLOW), _read(os.path.join(root, CI_WORKFLOW)).replace(
+            "      id-token: write\n", ""))
+        results.append(_expect(collect(root), "缺 id-token: write",
+                               "docker-build 缺 id-token: write 必须拦下"))
+
+        _make_repo(root)
+        _write(os.path.join(root, CI_WORKFLOW), _read(os.path.join(root, CI_WORKFLOW)).replace(
+            "sigstore/cosign-installer@v4.1.4", "sigstore/cosign-installer@v4"))
+        results.append(_expect(collect(root), "浮动 ref", "cosign-installer 浮动 ref 必须拦下"))
+
+        _make_repo(root)
+        _write(os.path.join(root, CI_WORKFLOW), _read(os.path.join(root, CI_WORKFLOW)).replace(
+            "cosign sign", "echo skip"))
+        results.append(_expect(collect(root), "没有 cosign sign", "缺 cosign sign 必须拦下"))
 
     good = all(results)
     print("self-check OK" if good else "self-check FAILED")

@@ -31,7 +31,7 @@
 | D2 | **drone-sim 无 HEALTHCHECK** | 🟡 中 | UDP 服务无 HTTP 端点，但可通过 TCP 探活或自定义脚本检查进程存活 |
 | D3 | **link-sim 无 Dockerfile** | 🟡 中 | link-sim 模块在 CI 矩阵中构建，但无容器化配置，无法独立部署 |
 | D4 | **镜像无标签固定** | 🟡 中 | 基础镜像 `eclipse-temurin:17-jre` 未使用 digest 锁定（`@sha256:...`），存在供应链风险 |
-| D5 | **无镜像签名验证** | 🟡 中 | 缺少 Cosign/Notary 签名，镜像完整性无法验证 |
+| D5 | **无镜像签名验证** | 🟡 中 | 缺少 Cosign/Notary 签名，镜像完整性无法验证。**2026-12-29 已补**：master push 的 `docker-build` job 推镜像后做 cosign keyless 签名（验签见 `docs/release-runbook.md` §5） |
 | D6 | **curl 残留在运行时镜像** | 🟢 低 | Dockerfile.cloud 在运行时镜像安装 curl 仅用于 healthcheck，增加攻击面。可改用 `wget`（alpine 自带）或 Java-based healthcheck |
 
 ### 1.2 docker-compose 审计
@@ -159,7 +159,7 @@ push/PR → [java (矩阵) + frontend (并行)] → e2e-smoke (串行) → integ
 | CD2 | **环境晋升流程** | 🔴 高 | 无 dev→staging→prod 的分阶段晋升机制 |
 | CD3 | **灰度发布 (Canary)** | 🔴 高 | 无 Canary/Blue-Green 部署策略（待办见 #324；前置缺口：镜像 tag 契约未闭合） |
 | CD4 | **回滚机制** | 🔴 高 | 无自动回滚（健康检查失败时自动 revert）。**L1 运行手册已交付**：`docs/rollback-runbook.md`；自动回滚与迁移门禁见 #323 |
-| CD5 | **镜像签名** | 🟡 中 | 无 Cosign/Sigstore 签名验证 |
+| CD5 | **镜像签名** | 🟡 中 | 无 Cosign/Sigstore 签名验证。**2026-12-29 已补** cosign keyless 签名（同上） |
 | CD6 | **GitOps** | 🟡 中 | 无 ArgoCD/Flux GitOps 模式 |
 | CD7 | **部署审批门禁** | 🟡 中 | 无生产部署人工审批环节 |
 
