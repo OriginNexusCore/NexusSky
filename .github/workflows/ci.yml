@@ -2374,6 +2374,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # cosign keyless 签名（2026-12-29）：GitHub OIDC → Sigstore Fulcio/Rekor，
+      # 不引入长期私钥；缺这个权限签名步骤会 403。
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -2395,6 +2398,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        # 2026-12-29 补（12-27 评估报告确认「镜像无 cosign 签名」是剩余供应链缺口）：
+        # 仅 master 推送需要（PR 不推镜像）；action 钉完整版本（本仓纪律）。
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: sigstore/cosign-installer@v4.1.4
 
       - name: Extract metadata
         id: meta
@@ -2450,6 +2459,22 @@ jobs:
         run: |
           set -e
           while IFS= read -r tag; do [ -n "$tag" ] && docker push "$tag"; done <<< "${{ steps.meta.outputs.tags }}"
+      - name: Sign pushed image (cosign keyless)
+        # 2026-12-29 补：推完镜像后对 **digest** 做 keyless 签名（tag 可变，digest 不可变）。
+        # 与 login/push 同一门槛：仅 master 推送；验证方式见 docs/release-runbook.md §5。
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            docker inspect --format='{{index .RepoDigests 0}}' "$tag"
+          done <<< "${{ steps.meta.outputs.tags }}" | sort -u | while IFS= read -r ref; do
+            [ -z "$ref" ] && continue
+            echo "signing $ref"
+            cosign sign --yes "$ref"
+          done
+
   compose-smoke:
     name: Compose smoke (Linux host network)
     # GAPS §二「docker-compose 完整性验证」的收口：根编排此前**从未被 compose up

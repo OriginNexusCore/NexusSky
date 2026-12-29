@@ -136,6 +136,20 @@ image: ${NEXUSSKY_IMAGE_REGISTRY:-ghcr.io/originnexuscore/}nexussky/cloud-backen
 - `docs/deployment-guide.md` 的示意片段是 helm values（`cloudBackend.image: nexussky/cloud-backend:latest`），
   前缀由 `imageRegistry` 拼接，写法本来就对，不要照搬 compose 的变量形式。
 
+**镜像签名（cosign keyless，2026-12-29 补）**：master push 的 `docker-build` job 在推送镜像后
+用 `sigstore/cosign-installer@v4.1.4` 安装的 cosign 做 **keyless** 签名（GitHub OIDC → Sigstore
+Fulcio/Rekor，不引入长期私钥；签的是不可变 **digest**，不是可变 tag；`id-token: write` 权限已加在
+该 job 上）。仅 master 推送的镜像有签名（PR 只构建、不推不签）。验证：
+
+```bash
+cosign verify ghcr.io/originnexuscore/nexussky/cloud-backend:sha-<short> \
+  --certificate-identity-regexp '^https://github\.com/OriginNexusCore/NexusSky/\.github/workflows/ci\.yml@refs/heads/master$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+> `sha-<short>` 与 `latest` 指向同一 digest——验任意一个标签即可（输出里 `Critical` 的
+> `docker-manifest-digest` 即签名锚点）。
+
 ---
 
 ## 6. SDK 发布（`.github/workflows/release.yml`）
