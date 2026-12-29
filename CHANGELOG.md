@@ -17,6 +17,17 @@
 
 ## [Unreleased]
 
+### refactor(drone-sim) — VirtualDrone 拆分第一批（3406 → 3203 行；3 个协作类）
+
+2026-12-30 收口 12-27 报告 P2 项 9 的 `VirtualDrone.java`（全仓最大文件 3,406 行）第一刀：
+
+- 新增 `VirtualDroneSupport`（纯静态助手，155 行）：`landedStateFor` / `parseActiveGcsAddr` / `decisionTypeCodeOf` / `reasonCodeOf` / `adjustmentReasonOf` / `hottestFirst` / `synthesizeThermalScene`（含 2 个阈值常量）；`VirtualDrone` 保留同名静态方法作薄委托（`FlightPhaseReportTest` / `ThermalDataEmissionTest` / `ThermalHotspotEmissionTest` 直接调 `VirtualDrone.landedStateFor/hottestFirst/synthesizeThermalScene`，测试不改）。
+- 新增 `VirtualDroneCellTowerLink`（M6 移动基站链路侧，123 行）：`onConfig` / `onRegister` / `onHandover` / `tick`（位姿更新 + 覆盖推进 + 1Hz 状态广播，异常隔离保持原样）；`VirtualDrone` 用 `cellTowerLink` 字段替换原 `cellTower` / `celltowerEnabled` / `lastCellTowerStatusMs` 与 4 个私有方法。
+- 新增 `VirtualDroneRadioLink`（RADIO_STATUS 上报 + 低链路告警状态机，80 行）：`sendRadioStatus` → `radioLink.sendStatus(...)`、`currentRssiDbm()` 委托；告警节流（-90dBm × 5s / 60s）与日志文案不变。
+- 结果：`VirtualDrone.java` **3406 → 3203 行**（-203），新增 3 个协作类共 358 行；行为逐行等价。
+- 验证：`mvn -B -o -pl drone-sim -am test` **1388 绿**（含 VirtualDrone 5 个测试类 + Thermal / FlightPhase 断言）；无测试改动（Java / 前端计数不变）。
+- 后续（未在本批）：剩余 ~3.2k 行仍是 simulator 核心（命令分发 / 任务 / 遥测发送 / 传感器 / 自主链路），进一步拆分需按状态边界设计（非纯搬移），另立后续批次。
+
 ### feat(contract) — 响应字段契约从 7 视图扩到 44 视图（含 5 个写端点响应）
 
 2026-12-30 收口 12-27 报告 P1 项 8 的字段契约部分（「只守 7/440 视图 = 1.6%」）：
