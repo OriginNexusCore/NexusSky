@@ -86,6 +86,14 @@ Release v1.0.8（附件 6 个：jar / sources / javadoc / whl / tar.gz / sbom.cd
   SBOM 只列 SDK 自身 jar）、§7 核对项修正。
 - 计数：无测试改动（Java / 前端计数不变）；CHANGELOG 小节 395→396。
 
+### ci(ui-audit) — UI 审计去掉 8 视图子集限制，改跑全量可审计视图（36）
+
+2026-12-30 收口 12-27 报告 P1 项 7 的 ui-audit 部分（「UI 审计 8/45 视图」）：
+
+- `ci.yml` 的 `ui-audit` job 去掉 `UI_AUDIT_VIEWS=control,dashboard,dock,sensing,roc,opsreport,defect,fleetops` 子集限制——不设该 env 即全量：`ALL_VIEW_KEYS` 46 − 冻结 10 = **36** 个可审计视图（另移动端 4 视图固定抽样）；注释同步。
+- 预估耗时：OFFLINE 模式每视图 ~3.7s（2500ms 等待 + 1100ms 渲染 + 导航）≈ +2 分钟；job timeout 15 min 不变，以 PR CI 的 UI Audit job 实测为准。
+- 无测试改动（Java / 前端计数不变）。
+
 ## [1.0.9] — 安全复核补修（Mesh / CellTower / SatLink WS）+ 发布 SBOM 修复 + CHANGELOG 归档
 
 2026-12-30。发布基点：`7e186ac0`（2026-12-30 推送 `origin/master`）。判定口径：v1.0.8..v1.0.9 =
