@@ -84,6 +84,11 @@ public class MeshTopologyService {
         if (snapshot == null || !TenantVisibilityGuard.isVisible(registry, sysid)) {
             return null;
         }
+        return filterVisibleNeighbors(snapshot);
+    }
+
+    /** 邻居列表按调用者可见性过滤（getSnapshot / getAllSnapshots 共用，避免全量读面漏过滤）。 */
+    private MeshNodeSnapshot filterVisibleNeighbors(MeshNodeSnapshot snapshot) {
         List<NeighborDto> visibleNeighbors = new ArrayList<>(snapshot.neighbors.size());
         for (NeighborDto n : snapshot.neighbors) {
             if (TenantVisibilityGuard.isVisible(registry, n.sysid())) {
@@ -98,7 +103,7 @@ public class MeshTopologyService {
         Map<Integer, MeshNodeSnapshot> visible = new TreeMap<>();
         for (Map.Entry<Integer, MeshNodeSnapshot> e : nodeSnapshots.entrySet()) {
             if (TenantVisibilityGuard.isVisible(registry, e.getKey())) {
-                visible.put(e.getKey(), e.getValue());
+                visible.put(e.getKey(), filterVisibleNeighbors(e.getValue()));
             }
         }
         return visible;

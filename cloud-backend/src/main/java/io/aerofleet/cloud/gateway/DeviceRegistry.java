@@ -373,6 +373,10 @@ public class DeviceRegistry {
         if (scope == null) {
             return true;
         }
+        // NO_ACCESS 是可见性哨兵，不是真实租户域；即使设备行被误写入该值也绝不可见。
+        if (TenantContext.NO_ACCESS.equals(scope)) {
+            return false;
+        }
         return scope.equals(tenantOf(sysid));
     }
 
