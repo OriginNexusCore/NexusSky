@@ -33,8 +33,10 @@
 检查项
 ------
 1. 被跟踪的文件里不得有 merge 冲突标记行（`<<<<<<< ` / `>>>>>>> ` / `=======`）。
-2. CHANGELOG 的 `[Unreleased]` 小节数必须与头部说明、版本索引表两处声称的一致，
-   且两处的声称必须是**单个整数**（写法坏了也要报）。
+2. CHANGELOG 结构（2026-12-30 归档后）：顶层 `## ` 小节 ≤2（只留 `## [Unreleased]` 与最新版本
+   `## [X.Y.Z]`），必含 `## [Unreleased]`，且归档文件 `docs/CHANGELOG-ARCHIVE.md` 存在。
+   （归档前是「`[Unreleased]` 小节数必须与头部说明、版本索引表两处声称一致」——396 节平铺
+   时间线的计数税；历史条目整体移入归档后该计数取消，见 CHANGELOG 结构说明。）
 3. 不得提交 `*.orig` / `*.rej` / `*.bak` 这类合并残留。
 4. 不得提交构建产物 / 依赖目录 / 本地报告（`target/`、`node_modules/`、`dist/`、
    `vitest-report.json`、`data/`、`.env`）。
@@ -71,37 +73,31 @@ def git(*args, root=None):
                           stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
 
 
-def _single_int(s):
-    """从一段文字里取"唯一的整数"；取不出或取出多个（如 '159 158'）就返回 None。"""
-    s = s.strip()
-    return int(s) if re.fullmatch(r"\d+", s) else None
+def check_changelog_structure(text):
+    """核对 CHANGELOG 归档后的结构（2026-12-30 起）。返回问题列表。
 
-
-def check_changelog_claims(text, sections):
-    """核对 CHANGELOG 里两处小节数声称。返回问题列表。"""
+    归档前 CHANGELOG 是 396 个 `## [Unreleased]` 平铺的时间线（25,659 行）：每加一个 PR 要手改
+    头部说明 + 版本索引表两处小节数（人肉税），发布 notes 提取也被 400 个 `## ` 小节拖累。
+    归档后（历史移入 docs/CHANGELOG-ARCHIVE.md）：CHANGELOG.md 顶层 `## ` 小节 ≤2 —— 只留
+    `## [Unreleased]`（当前变更入口，新条目追加在 `### ` 子标题下）与最新版本 `## [X.Y.Z]`。
+    本函数不再数「小节数 vs 两处声称」——那个计数本身已随归档取消。
+    """
     problems = []
+    in_fence = False
+    h2 = []
     for line in text.replace("\r\n", "\n").split("\n"):
-        # 头部那一行：行首是 ">"、含"共有"、含"个"、含 "[Unreleased]" 段。
-        # 刻意**不**按"最新在最上方"这个精确前缀找 —— 换个措辞就整段跳过检查，
-        # 等于把门禁自己关掉（2026-10-20 踩过）。
-        if line.startswith(">") and "共有" in line and "个" in line and "[Unreleased]" in line:
-            seg = line.split("共有", 1)[1]
-            seg = seg.split("个", 1)[0]
-            claimed = _single_int(seg)
-            if claimed is None:
-                problems.append("CHANGELOG 头部的小节数写法不合法（应为单个整数）：共有 %s 个"
-                                % seg.strip()[:60])
-            elif claimed != sections:
-                problems.append("CHANGELOG 头部声称 %d 个小节，实际 %d 个" % (claimed, sections))
-        if line.startswith("| **[Unreleased]**"):
-            cells = line.split("|")
-            # 形如 | **[Unreleased]** | 累积中 | — | N 个小节持续累积（…） | — |
-            seg = cells[4] if len(cells) > 4 else ""
-            claimed = _single_int(seg.split("个", 1)[0])
-            if claimed is None:
-                problems.append("CHANGELOG 索引表的小节数写法不合法（应为单个整数）：%s" % seg.strip()[:60])
-            elif claimed != sections:
-                problems.append("CHANGELOG 索引表声称 %d 个小节，实际 %d 个" % (claimed, sections))
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence and line.startswith("## "):
+            h2.append(line)
+    if not any(x.startswith("## [Unreleased]") for x in h2):
+        problems.append("CHANGELOG 缺 `## [Unreleased]` 顶层小节")
+    if len(h2) > 2:
+        problems.append(
+            "CHANGELOG 顶层 `## ` 小节 %d 个（>2）：新增变更请追加到 `## [Unreleased]` 内"
+            "（`### ` 子标题），历史小节移入 docs/CHANGELOG-ARCHIVE.md，不要新建 `## ` 顶层小节"
+            % len(h2))
     return problems
 
 
@@ -252,13 +248,14 @@ def check_repo(root=None):
             if MARKER_RE.match(line):
                 problems.append("冲突标记 %s:%d  %s" % (rel, i, line.strip()[:60]))
 
-    # --- 2. CHANGELOG 自洽 ---
+    # --- 2. CHANGELOG 结构（2026-12-30 归档后：顶层 `## ` 小节 ≤2）---
     cl = os.path.join(base, "CHANGELOG.md")
     if os.path.isfile(cl):
         with open(cl, encoding="utf-8", newline="") as f:
             text = f.read()
-        sections = len(re.findall(r"(?m)^## \[Unreleased\]", text))
-        problems += check_changelog_claims(text, sections)
+        problems += check_changelog_structure(text)
+        if not os.path.isfile(os.path.join(base, "docs", "CHANGELOG-ARCHIVE.md")):
+            problems.append("缺 docs/CHANGELOG-ARCHIVE.md（CHANGELOG 归档文件；归档结构由第 2 项钉住）")
 
     # --- 2.5 pom 可解析 ---
     # 一个 pom 写坏（比如 XML 注释里出现 "--"，XML 语法不允许），Maven 在 CI 里
@@ -339,31 +336,45 @@ def self_test():
         run("config", "user.email", "t@t")
         run("config", "user.name", "t")
 
-        clean = ("## [Unreleased] — A\n\nbody\n\n"
-                 "> 截至 2026-10-20 共有 1 个 `[Unreleased]` 小节\n\n"
-                 "| **[Unreleased]** | 累积中 | — | 1 个小节持续累积 |\n")
+        docdir = os.path.join(tmp, "docs")
+        os.makedirs(docdir, exist_ok=True)
+        archive = os.path.join(docdir, "CHANGELOG-ARCHIVE.md")
+        with open(archive, "w", encoding="utf-8", newline="") as f:
+            f.write("# 归档\n")
+
+        clean = ("# 变更日志\n\n## [Unreleased]\n\n### A\n\nbody\n\n"
+                 "## [1.0.8] — 版本\n\n- 条目\n")
         cl = os.path.join(tmp, "CHANGELOG.md")
         ok = {}
 
         with open(cl, "w", encoding="utf-8", newline="") as f:
-            f.write(clean.replace("## [Unreleased] — A",
-                                  "<<<<<<< HEAD\n## [Unreleased] — A\n=======\n>>>>>>> Stashed changes", 1))
+            f.write(clean.replace("## [Unreleased]",
+                                  "<<<<<<< HEAD\n## [Unreleased]\n=======\n>>>>>>> Stashed changes", 1))
         run("add", "-A")
         pr = check_repo(tmp)
         ok["冲突标记被拦"] = any("冲突标记" in x for x in pr)
 
+        # 顶层 `## ` 小节 >2 必须拦（归档后只许 `## [Unreleased]` + 最新版本）
         with open(cl, "w", encoding="utf-8", newline="") as f:
-            f.write(clean.replace("共有 1 个", "共有 9 个", 1))
+            f.write(clean + "\n## [1.0.7] — 旧版本\n\n- 旧\n")
         run("add", "-A")
         pr = check_repo(tmp)
-        ok["CHANGELOG 自相矛盾被拦"] = any("头部声称" in x for x in pr)
+        ok["CHANGELOG 顶层小节 >2 被拦"] = any("顶层 `## ` 小节" in x for x in pr)
 
-        # 写法坏了（数字被插成两个）—— 老的宽松正则会整个跳过检查，反而放行
         with open(cl, "w", encoding="utf-8", newline="") as f:
-            f.write(clean.replace("共有 1 个", "共有 1 5 个", 1))
+            f.write("# 变更日志\n\n## [1.0.8] — 版本\n\n- 条目\n")
         run("add", "-A")
         pr = check_repo(tmp)
-        ok["小节数写法不合法被拦"] = any("写法不合法" in x for x in pr)
+        ok["CHANGELOG 缺 [Unreleased] 被拦"] = any("缺 `## [Unreleased]`" in x for x in pr)
+
+        os.remove(archive)
+        with open(cl, "w", encoding="utf-8", newline="") as f:
+            f.write(clean)
+        run("add", "-A")
+        pr = check_repo(tmp)
+        ok["CHANGELOG 归档文件缺失被拦"] = any("CHANGELOG-ARCHIVE.md" in x for x in pr)
+        with open(archive, "w", encoding="utf-8", newline="") as f:
+            f.write("# 归档\n")
 
         with open(cl, "w", encoding="utf-8", newline="") as f:
             f.write(clean)

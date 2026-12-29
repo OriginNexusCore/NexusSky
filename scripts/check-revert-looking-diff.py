@@ -19,6 +19,11 @@
 （如 cloud-backend 的 `spi/` 包）会被判成回退，门禁就开始惩罚正确行为。
 自测里第三种情形专门钉这条：整文件删除不误拦。
 
+**2026-12-30 补第二条排除**：**内容搬到别的文件**（同一次 diff 里删除的 ≥80% 行出现在新增
+行里）不算"疑似回退"——例如 CHANGELOG 归档：`CHANGELOG.md` 删掉 2.5 万行、原样搬进
+`docs/CHANGELOG-ARCHIVE.md`（新增 2.5 万行）。只看单文件 numstat 会把搬迁误判成回退。
+自测里第四种情形专门钉这条：搬迁不误拦。
+
 用法：
     python scripts/check-revert-looking-diff.py [base]     # base 默认 origin/master
     python scripts/check-revert-looking-diff.py --self-test
@@ -35,12 +40,37 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 删除行数下限；新增 / 删除 的比例上限
 MIN_DELETED = 200
 MAX_ADD_RATIO = 0.15
+# 「内容搬到别的文件」判定的下限：删除行里 ≥ 这个比例原样出现在同 diff 的新增行里 ⇒ 视为搬迁
+MOVED_MIN_RATIO = 0.8
 
 
 def git(*args, cwd=None):
     return subprocess.run(["git", "-C", cwd or ROOT] + list(args),
                           stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
+
+
+def _added_line_set(base, cwd=None):
+    """同一次 diff 里所有新增行的集合（去掉空白），用于识别「内容搬到别的文件」。"""
+    out = git("diff", "-U0", "%s...HEAD" % base, cwd=cwd)
+    added = set()
+    for line in out.split("\n"):
+        if line.startswith("+") and not line.startswith("+++"):
+            text = line[1:].strip()
+            if text:
+                added.add(text)
+    return added
+
+
+def _deleted_lines(base, path, cwd=None):
+    out = git("diff", "-U0", "%s...HEAD" % base, "--", path, cwd=cwd)
+    deleted = []
+    for line in out.split("\n"):
+        if line.startswith("-") and not line.startswith("---"):
+            text = line[1:].strip()
+            if text:
+                deleted.append(text)
+    return deleted
 
 
 def _path_in_head(path, cwd=None):
@@ -56,6 +86,7 @@ def check(base, cwd=None):
         return []
     out = git("diff", "--numstat", "%s...HEAD" % base, cwd=cwd)
     hits = []
+    added_cache = None
     for line in out.strip().split("\n"):
         parts = line.split("\t")
         if len(parts) != 3:
@@ -71,6 +102,15 @@ def check(base, cwd=None):
         if add == 0 and not _path_in_head(path, cwd):
             continue
         if dele >= MIN_DELETED and add <= dele * MAX_ADD_RATIO:
+            # 内容搬到别的文件（如 CHANGELOG 归档）：删除行 ≥80% 原样出现在同 diff 的新增行里
+            # ⇒ 搬迁不是回退。只在命中候选时才去取全量新增行（大 diff 也只在必要时读一遍）。
+            if added_cache is None:
+                added_cache = _added_line_set(base, cwd=cwd)
+            deleted = _deleted_lines(base, path, cwd=cwd)
+            if deleted:
+                moved = sum(1 for x in deleted if x in added_cache)
+                if moved / float(len(deleted)) >= MOVED_MIN_RATIO:
+                    continue
             hits.append((path, add, dele))
     return hits
 
@@ -116,7 +156,20 @@ def self_test():
         run("commit", "-qm", "delete whole file")
         del_ok = len(check(base_sha, cwd=tmp)) == 0
         print("  [PASS] 整文件删除不误拦" if del_ok else "  [FAIL] 整文件删除被误拦")
-        return 0 if (caught and not_caught and del_ok) else 1
+
+        # 情形 4：内容搬到新文件（CHANGELOG 归档同款）-> 不应判回退
+        run("checkout", "-q", base_sha, "--", "big.txt")
+        moved_dir = os.path.join(tmp, "archive")
+        os.makedirs(moved_dir, exist_ok=True)
+        with open(os.path.join(moved_dir, "archive.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join("line %d" % i for i in range(400)))
+        with open(big, "w", encoding="utf-8") as f:
+            f.write("small summary\n")
+        run("add", "-A")
+        run("commit", "-qm", "move to archive")
+        moved_ok = len(check(base_sha, cwd=tmp)) == 0
+        print("  [PASS] 内容搬到新文件不误拦" if moved_ok else "  [FAIL] 搬迁被误拦")
+        return 0 if (caught and not_caught and del_ok and moved_ok) else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

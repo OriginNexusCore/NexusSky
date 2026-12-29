@@ -53,6 +53,9 @@ SKIP_FILES = {
     # CHANGELOG 是历史记录，且其中 65/68 行**正是**在讲"不带 -am 会怎样"的反面教材
     # ——把它改掉等于删掉这段教训。README/contributing 才是面向未来的指令，必须干净。
     'CHANGELOG.md',
+    # 2026-12-30 CHANGELOG 归档（docs/CHANGELOG-ARCHIVE.md）——与 CHANGELOG.md 同一口径：
+    # 冻结的历史记录原文（旧验收记录里的 `mvn -pl ...` 命令），不按当前指令校验。
+    'docs/CHANGELOG-ARCHIVE.md',
 }
 # 行内豁免标记：写明理由的行不再报警
 EXEMPT_MARKERS = ('maven-incantations:ok', 'noqa: mvn-pl')
