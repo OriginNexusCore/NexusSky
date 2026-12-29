@@ -69,7 +69,7 @@ public class CellTowerController {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("version", topologyService.currentVersion());
         result.put("towerCount", towers.size());
-        result.put("terminalCount", topologyService.registeredTerminalCount());
+        result.put("terminalCount", topologyService.visibleTerminalCount());
         result.put("towers", towers);
         return ResponseEntity.ok(result);
     }

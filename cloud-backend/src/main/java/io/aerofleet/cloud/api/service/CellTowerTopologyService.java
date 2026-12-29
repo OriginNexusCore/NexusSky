@@ -269,6 +269,17 @@ public class CellTowerTopologyService {
         return terminalRegistry.size();
     }
 
+    /** 获取调用者可见的已注册终端数（只统计接在可见基站上的终端；口径-6）。 */
+    public int visibleTerminalCount() {
+        int count = 0;
+        for (TerminalInfo t : terminalRegistry.values()) {
+            if (TenantVisibilityGuard.isVisible(registry, t.connectedSysid())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     // =====================================================================
     // 内部类型
     // =====================================================================

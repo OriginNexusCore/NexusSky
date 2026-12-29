@@ -1,13 +1,16 @@
 package io.aerofleet.cloud.api.service;
 
+import io.aerofleet.cloud.api.controller.CellTowerController;
 import io.aerofleet.cloud.api.dto.CellTowerSnapshot;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.gateway.UdpGateway;
 import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.mavlink.messages.CellHandoverMsg;
 import io.aerofleet.mavlink.messages.CellTowerStatusMsg;
 import io.aerofleet.mavlink.messages.ClusterFormationMsg;
+import io.aerofleet.mavlink.messages.GroundTerminalRegisterMsg;
 import io.aerofleet.mavlink.messages.HierarchicalRouteDecisionMsg;
 import io.aerofleet.mavlink.messages.MeshNeighborTableMsg;
 import io.aerofleet.mavlink.messages.QoSRouteDecisionMsg;
@@ -24,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.Mockito.mock;
 
 /**
  * 遥测派生读面租户可见性单测（口径-6，2026-12-28 PR-D）。
@@ -75,10 +79,15 @@ class TelemetryReadSurfaceVisibilityTest {
         svc.onNeighborTable(3, meshReport(3, 1));
 
         TenantContext.setTenantId(7);
-        assertThat(svc.getAllSnapshots()).containsOnlyKeys(1, 3);
+        Map<Integer, MeshNodeSnapshot> snapshots7 = svc.getAllSnapshots();
+        assertThat(snapshots7).containsOnlyKeys(1, 3);
         // 邻居列表只留可见节点：2（他租户）被隐藏
         assertThat(svc.getSnapshot(1).neighbors).extracting(MeshNodeSnapshot.NeighborDto::sysid)
                 .containsExactly(3);
+        assertThat(snapshots7.get(1).neighbors).extracting(MeshNodeSnapshot.NeighborDto::sysid)
+                .containsExactly(3);
+        assertThat(snapshots7.get(3).neighbors).extracting(MeshNodeSnapshot.NeighborDto::sysid)
+                .containsExactly(1);
         assertThat(svc.getSnapshot(2)).isNull();
         // 链路两端都可见才保留：1-2 隐藏，1-3 保留（双向合并为一条）
         assertThat(svc.getAllLinks())
@@ -89,13 +98,16 @@ class TelemetryReadSurfaceVisibilityTest {
                 .containsExactly(3);
 
         TenantContext.setTenantId(8);
-        assertThat(svc.getAllSnapshots()).containsOnlyKeys(2);
+        Map<Integer, MeshNodeSnapshot> snapshots8 = svc.getAllSnapshots();
+        assertThat(snapshots8).containsOnlyKeys(2);
+        assertThat(snapshots8.get(2).neighbors).isEmpty();
         assertThat(svc.getSnapshot(2).neighbors).isEmpty();
         assertThat(svc.getAllLinks()).isEmpty();
         assertThat(svc.deriveRoutes(2)).isEmpty();
 
         TenantContext.clear();
         assertThat(svc.getAllSnapshots()).containsOnlyKeys(1, 2, 3);
+        assertThat(svc.getAllSnapshots().get(1).neighbors).hasSize(2);
         assertThat(svc.deriveRoutes(1)).extracting(MeshNodeSnapshot.RouteEntryDto::targetSysId)
                 .containsExactly(2, 3);
     }
@@ -130,6 +142,9 @@ class TelemetryReadSurfaceVisibilityTest {
     void cellTowerReadSurfacesFilterByTenant() {
         DeviceRegistry registry = registryWithTwoTenants();
         CellTowerTopologyService svc = new CellTowerTopologyService(registry);
+        svc.onTerminalRegister(1, new GroundTerminalRegisterMsg(4001, 0, 0, 0, 1));
+        svc.onTerminalRegister(2, new GroundTerminalRegisterMsg(4002, 0, 0, 0, 2));
+        svc.onTerminalRegister(3, new GroundTerminalRegisterMsg(4003, 0, 0, 0, 3));
         svc.onCellTowerStatus(1, towerStatus(1));
         svc.onCellTowerStatus(2, towerStatus(2));
         svc.onCellTowerStatus(3, towerStatus(3));
@@ -137,18 +152,30 @@ class TelemetryReadSurfaceVisibilityTest {
         svc.onHandover(1, new CellHandoverMsg(1001, 1, 2, 0));
         svc.onHandover(1, new CellHandoverMsg(1002, 1, 3, 0));
 
+        CellTowerController controller = new CellTowerController(svc, mock(UdpGateway.class));
+
         TenantContext.setTenantId(7);
         assertThat(svc.getAllSnapshots()).containsOnlyKeys(1, 3);
+        Map<String, Object> body7 = controller.getAllTowers().getBody();
+        assertThat(body7.get("towerCount")).isEqualTo(2);
+        // 终端 4002 接在租户 8 的基站 2 上，不计入租户 7 的 terminalCount（仅 4001/4003）
+        assertThat(body7.get("terminalCount")).isEqualTo(2);
         assertThat(svc.getHandoverHistory())
                 .extracting(CellTowerTopologyService.HandoverEvent::terminalId)
                 .containsExactly(1002);
 
         TenantContext.setTenantId(8);
         assertThat(svc.getAllSnapshots()).containsOnlyKeys(2);
+        Map<String, Object> body8 = controller.getAllTowers().getBody();
+        assertThat(body8.get("towerCount")).isEqualTo(1);
+        assertThat(body8.get("terminalCount")).isEqualTo(1);
         assertThat(svc.getHandoverHistory()).isEmpty();
 
         TenantContext.clear();
         assertThat(svc.getAllSnapshots()).containsOnlyKeys(1, 2, 3);
+        Map<String, Object> bodyGlobal = controller.getAllTowers().getBody();
+        assertThat(bodyGlobal.get("towerCount")).isEqualTo(3);
+        assertThat(bodyGlobal.get("terminalCount")).isEqualTo(3);
         assertThat(svc.getHandoverHistory()).hasSize(2);
     }
 

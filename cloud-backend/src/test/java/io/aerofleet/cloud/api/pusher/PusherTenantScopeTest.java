@@ -7,6 +7,7 @@ import io.aerofleet.cloud.api.service.CellTowerTopologyService;
 import io.aerofleet.cloud.api.service.MeshTopologyService;
 import io.aerofleet.cloud.api.ws.TelemetryWebSocketHandler;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -96,7 +97,12 @@ class PusherTenantScopeTest {
     @DisplayName("Mesh：节点/邻居计数/事件按域过滤（事件两端都可见；单端哨兵 to=0 不算设备）")
     void meshPusherRendersPerTenantScope() throws Exception {
         TelemetryWebSocketHandler handler = mockHandler();
-        MeshTopologyPusher pusher = new MeshTopologyPusher(handler, meshTopology(), MAPPER, registry());
+        DeviceRegistry registry = registry();
+        // NO_ACCESS 哨兵即使被误写入设备归属，也不能通过显式域可见性拿到设备。
+        registry.registerIfAbsent(9);
+        registry.assignTenant(9, TenantContext.NO_ACCESS);
+        assertThat(registry.isVisibleToScope(TenantContext.NO_ACCESS, 9)).isFalse();
+        MeshTopologyPusher pusher = new MeshTopologyPusher(handler, meshTopology(), MAPPER, registry);
 
         pusher.pushOnce();
         Function<Integer, String> renderer = captureRenderer(handler);
