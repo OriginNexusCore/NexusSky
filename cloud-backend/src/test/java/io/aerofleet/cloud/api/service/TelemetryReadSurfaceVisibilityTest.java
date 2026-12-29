@@ -1,8 +1,11 @@
 package io.aerofleet.cloud.api.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aerofleet.cloud.api.controller.CellTowerController;
 import io.aerofleet.cloud.api.dto.CellTowerSnapshot;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot;
+import io.aerofleet.cloud.api.pusher.SatLinkPusher;
+import io.aerofleet.cloud.api.ws.TelemetryWebSocketHandler;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
 import io.aerofleet.cloud.gateway.UdpGateway;
@@ -18,16 +21,20 @@ import io.aerofleet.mavlink.messages.SatLinkStatusMsg;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 遥测派生读面租户可见性单测（口径-6，2026-12-28 PR-D）。
@@ -273,8 +280,9 @@ class TelemetryReadSurfaceVisibilityTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     @DisplayName("卫星链路：路由决策按上报节点与 pathNodes 中已登记设备的可见性过滤，基础设施编号不参与")
-    void satLinkRouteDecisionsFilterByTenant() {
+    void satLinkRouteDecisionsFilterByTenant() throws Exception {
         DeviceRegistry registry = registryWithTwoTenants();
         SatLinkMonitorService svc = new SatLinkMonitorService(registry);
 
@@ -298,6 +306,37 @@ class TelemetryReadSurfaceVisibilityTest {
 
         TenantContext.clear();
         assertThat(svc.getRouteDecisions()).hasSize(3);
+
+        // WS 推送在调度线程（无 ThreadLocal 租户上下文）中逐域渲染：不能按 reporter 单字段分桶，
+        // 否则 reporter 可见但 pathNodes 含他租户设备的决策会整条发给该租户。
+        TelemetryWebSocketHandler handler = mock(TelemetryWebSocketHandler.class);
+        when(handler.connectionCount()).thenReturn(1);
+        SatLinkPusher pusher = new SatLinkPusher(handler, svc, new ObjectMapper());
+        pusher.pushOnce();
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Function<Integer, String>> captor = ArgumentCaptor.forClass(Function.class);
+        verify(handler).broadcastByTenantScope(captor.capture());
+        Function<Integer, String> renderer = captor.getValue();
+        ObjectMapper json = new ObjectMapper();
+
+        Map<?, ?> frame7 = json.readValue(renderer.apply(7), Map.class);
+        List<Map<String, Object>> decisions7 =
+                (List<Map<String, Object>>) frame7.get("routeDecisions");
+        assertThat(decisions7).hasSize(1);
+        assertThat(decisions7.get(0).get("timestamp")).isEqualTo(1000);
+        List<Integer> path7 = (List<Integer>) decisions7.get(0).get("pathNodes");
+        assertThat(path7).containsExactly(1, 200, 3);
+
+        Map<?, ?> frame8 = json.readValue(renderer.apply(8), Map.class);
+        List<Map<String, Object>> decisions8 =
+                (List<Map<String, Object>>) frame8.get("routeDecisions");
+        assertThat(decisions8).hasSize(1);
+        assertThat(decisions8.get(0).get("timestamp")).isEqualTo(1002);
+
+        // 全局会话仍收到全量；NO_ACCESS 没有可见的已登记设备决策
+        Map<?, ?> frameGlobal = json.readValue(renderer.apply(null), Map.class);
+        assertThat((List<?>) frameGlobal.get("routeDecisions")).hasSize(3);
+        assertThat(svc.getRouteDecisionsForScope(TenantContext.NO_ACCESS)).isEmpty();
 
         // 卫星链路状态（satId）属公共基础设施，不随租户过滤
         svc.onSatLinkStatus(1, new SatLinkStatusMsg(10, 1, 45, 180, 80, 25, 100_000L, 3, 50_000L, 1));

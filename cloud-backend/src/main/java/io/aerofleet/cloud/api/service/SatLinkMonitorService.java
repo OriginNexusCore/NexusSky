@@ -164,6 +164,23 @@ public class SatLinkMonitorService {
         return visible;
     }
 
+    /**
+     * 获取指定租户域可见的路由决策历史（供后台 WS 逐域渲染；{@code null}=全局域全量）。
+     * <p>与 {@link #getRouteDecisions()} 同口径：上报节点或 pathNodes 里任一已登记设备对该域不可见
+     * 即整条隐藏；非设备节点属公共基础设施。租户域无注册表 fail-closed。不读取 ThreadLocal 或设备 Key 绑定，
+     * 因为推送在调度线程运行，调用方必须显式传入会话租户域。</p>
+     */
+    public List<RouteDecisionSnapshot> getRouteDecisionsForScope(Integer tenantScope) {
+        List<RouteDecisionSnapshot> all = routeDecisions.toList();
+        List<RouteDecisionSnapshot> visible = new ArrayList<>();
+        for (RouteDecisionSnapshot d : all) {
+            if (isDecisionVisibleForScope(d, tenantScope)) {
+                visible.add(d);
+            }
+        }
+        return visible;
+    }
+
     /** 决策是否对当前调用者可见（口径-6）。 */
     private boolean isDecisionVisible(RouteDecisionSnapshot d) {
         if (isHiddenNode(d.reporterSysid())) {
@@ -177,12 +194,36 @@ public class SatLinkMonitorService {
         return true;
     }
 
+    /** 显式租户域的决策可见性（口径-6，供无 ThreadLocal 的 WS 推送线程使用）。 */
+    private boolean isDecisionVisibleForScope(RouteDecisionSnapshot d, Integer tenantScope) {
+        if (isHiddenNodeForScope(d.reporterSysid(), tenantScope)) {
+            return false;
+        }
+        for (int node : d.pathNodes()) {
+            if (isHiddenNodeForScope(node, tenantScope)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** 节点对调用者不可见：非机队节点（基础设施）永不算隐藏；其余走统一 visibility 口径。 */
     private boolean isHiddenNode(int node) {
         if (registry != null && !registry.isKnownDevice(node)) {
             return false;
         }
         return !TenantVisibilityGuard.isVisible(registry, node);
+    }
+
+    /** 节点对显式租户域不可见：非机队节点仍按公共基础设施放行；未知/未归属/无注册表按 fail-closed。 */
+    private boolean isHiddenNodeForScope(int node, Integer tenantScope) {
+        if (tenantScope == null) {
+            return false;
+        }
+        if (registry != null && !registry.isKnownDevice(node)) {
+            return false;
+        }
+        return registry == null || !registry.isVisibleToScope(tenantScope, node);
     }
 
     /** 当前状态版本号。 */

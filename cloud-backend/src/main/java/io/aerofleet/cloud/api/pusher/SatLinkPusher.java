@@ -16,7 +16,8 @@ import java.util.Map;
 /**
  * 卫星链路 WebSocket 推送（M7 星-空-地多层级中继）。
  * <p>
- * 2Hz @Scheduled 检测链路状态变化，{@link TelemetryWebSocketHandler#broadcastPublicInfra}（satId 非机队设备）。
+ * 2Hz @Scheduled 检测链路状态变化，{@link TelemetryWebSocketHandler#broadcastByTenantScope}：
+ * 卫星链路/策略属公共基础设施，路由决策按租户域过滤 reporter 与 pathNodes 后逐域渲染。
  * 连接数为 0 时跳过（仿 MeshTopologyPusher 范式）。
  * <p>
  * 推送格式：
@@ -57,11 +58,6 @@ public class SatLinkPusher {
         }
         lastPushedVersion = currentVersion;
         try {
-            Map<String, Object> frame = new LinkedHashMap<>();
-            frame.put("type", "sat-link");
-            frame.put("version", currentVersion);
-
-            // 卫星链路状态
             List<Map<String, Object>> satLinks = new ArrayList<>();
             for (SatLinkMonitorService.SatLinkSnapshot s : monitorService.getAllLinkStatuses().values()) {
                 Map<String, Object> v = new LinkedHashMap<>();
@@ -73,12 +69,24 @@ public class SatLinkPusher {
                 v.put("simulated", s.simulated());
                 satLinks.add(v);
             }
+            String strategy = monitorService.getCurrentStrategy();
+            handler.broadcastByTenantScope(scope -> renderFrame(scope, currentVersion, satLinks, strategy));
+        } catch (Exception e) {
+            log.warn("sat-link push failed: {}", e.getMessage());
+        }
+    }
+
+    /** 渲染指定租户域的路由决策帧；satLinks/strategy 公共，routeDecisions 两端均按该域过滤。 */
+    private String renderFrame(Integer scope, long version, List<Map<String, Object>> satLinks,
+                               String strategy) {
+        try {
+            Map<String, Object> frame = new LinkedHashMap<>();
+            frame.put("type", "sat-link");
+            frame.put("version", version);
             frame.put("satLinks", satLinks);
 
-            // 路由决策：含上报节点与 pathNodes 里的无人机 sysid ⇒ 设备派生数据，
-            // 不能整帧走公共基础设施通道（2026-12-28 PR-D）。按上报节点归属分区投递。
             List<Map<String, Object>> routeDecisions = new ArrayList<>();
-            for (SatLinkMonitorService.RouteDecisionSnapshot d : monitorService.getRouteDecisions()) {
+            for (SatLinkMonitorService.RouteDecisionSnapshot d : monitorService.getRouteDecisionsForScope(scope)) {
                 Map<String, Object> v = new LinkedHashMap<>();
                 v.put("sysid", d.reporterSysid());
                 v.put("chosenLayer", d.chosenLayer() == 255 ? null : d.chosenLayer());
@@ -89,17 +97,11 @@ public class SatLinkPusher {
                 routeDecisions.add(v);
             }
             frame.put("routeDecisions", routeDecisions);
-
-            // 当前策略
-            frame.put("strategy", monitorService.getCurrentStrategy());
-
-            // 卫星链路状态为公共基础设施（satId 非机队设备）；路由决策按上报节点归属定向投递，
-            // 帧内没有可分区条目（如尚无决策）时整体按公共基础设施投递（只剩 satLinks/strategy）。
-            if (!handler.tryBroadcastByDeviceOwner(frame, mapper)) {
-                handler.broadcastPublicInfra(mapper.writeValueAsString(frame));
-            }
+            frame.put("strategy", strategy);
+            return mapper.writeValueAsString(frame);
         } catch (Exception e) {
-            log.warn("sat-link push failed: {}", e.getMessage());
+            log.warn("sat-link frame render failed (scope={}): {}", scope, e.getMessage());
+            return null;
         }
     }
 }
