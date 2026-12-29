@@ -22,6 +22,8 @@
 
 - `CHANGELOG.md` 只保留 `## [Unreleased]`（当前变更入口，新条目追加在 `### ` 子标题下）与最新版本 `## [1.0.8]`；原 395 个 `## [Unreleased]` 历史小节 + `[0.1.0-SNAPSHOT]` + 旧结构说明/版本索引整体移入 `docs/CHANGELOG-ARCHIVE.md`（冻结只读）。
 - `scripts/check-repo-hygiene.py` 第 2 项：从「数 `[Unreleased]` 小节 vs 头部/索引两处声称」改为「顶层 `## ` 小节 ≤2 且必含 `## [Unreleased]`，归档文件存在」；self-test 同步（>2 节 / 缺 Unreleased / 缺归档均拦）。
+- 连带修复（归档文件新增后被全仓扫描门禁扫到，均为「历史记录同 CHANGELOG 口径排除」）：
+  `check-maven-incantations.py` 的 `SKIP_FILES` 加 `docs/CHANGELOG-ARCHIVE.md`（旧验收记录里的 `mvn -pl` 原文不再按当前指令校验，与 `CHANGELOG.md` 同口径）；`check-python-test-count.py` 跳过 `CHANGELOG-ARCHIVE.md`（历史「0 个用例」是当时陈述，不改写不校验）；`check-revert-looking-diff.py` 新增「内容搬到别的文件」豁免（删除行 ≥80% 原样出现在同 diff 新增行 ⇒ 搬迁不是回退）+ 自测第 4 例——否则 CHANGELOG 25k 行归档会被 revert 门禁误判。
 - 文档：`docs/agent-constraints.md` 的 CHANGELOG 计数/冲突约束更新为归档后口径；README 文档篇数 65→66。
 - 计数：无测试改动（Java / 前端计数不变）；CHANGELOG 不再需要每 PR 同步小节数（固定 1 个 `## [Unreleased]` + 1 个最新版本小节）。
 

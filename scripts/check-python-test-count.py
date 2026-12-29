@@ -172,8 +172,10 @@ def main():
     paths = [os.path.join(ROOT, f) for f in DOC_FILES]
     docs_dir = os.path.join(ROOT, DOC_DIR)
     if os.path.isdir(docs_dir):
+        # docs/CHANGELOG-ARCHIVE.md 是冻结的历史归档（2026-12-30 CHANGELOG 归档）——
+        # 与 CHANGELOG.md 同口径：历史记录里「0 个用例」是当时的陈述，不改写、不校验。
         paths += [os.path.join(docs_dir, f) for f in sorted(os.listdir(docs_dir))
-                  if f.endswith(".md")]
+                  if f.endswith(".md") and f != "CHANGELOG-ARCHIVE.md"]
 
     passed, problems, collected = verify(sdk_dir, paths)
     if passed is None:
