@@ -37,8 +37,8 @@ push tag vX.Y.Z
 | `GPG_PRIVATE_KEY` | secret | base64 的 armored GPG 私钥（`base64 -w0 key.asc`） |
 | `GPG_KEY_ID` | secret | 密钥 ID（`gpg --list-secret-keys --keyid-format=long` 的长 ID） |
 | `GPG_PASSPHRASE` | secret | 私钥口令 |
-| `MAVEN_REPOSITORY_USERNAME` | secret | 发布仓库账号 |
-| `MAVEN_REPOSITORY_PASSWORD` | secret | 发布仓库口令 |
+| `MAVEN_REPOSITORY_USERNAME` | secret（可选） | 发布仓库账号——**缺则跳过 deploy**（只产出 GitHub Release 附件 + SBOM） |
+| `MAVEN_REPOSITORY_PASSWORD` | secret（可选） | 发布仓库口令——同上 |
 | `MAVEN_REPOSITORY_ID` | var（可省） | 仓库 id，默认 `ossrh`；**必须与 pom 里 `distributionManagement` 的 `<id>` 一致** |
 | `MAVEN_REPOSITORY_URL` | var | 仓库地址（不给则用 pom 里的默认 staging 地址） |
 

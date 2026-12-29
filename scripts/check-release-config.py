@@ -295,6 +295,13 @@ def collect(root):
     check_registry_consistency(root, problems)
     check_notes_extraction(root, wtext, problems)
     check_image_signing(root, problems)
+    # 2026-12-29：Maven Central 凭据可选——缺凭据时必须跳过 deploy（不判红），不能把 tag 发布卡死
+    if "steps.maven-creds.outputs.have_creds == 'true'" not in wtext:
+        problems.append(f"{WORKFLOW} 的 deploy 步骤缺「缺凭据跳过」把关"
+                        "（缺 if: steps.maven-creds.outputs.have_creds == 'true'）"
+                        " —— 没配 Maven Central 凭据时 tag 发布会失败")
+    if "have_creds=false" not in wtext:
+        problems.append(f"{WORKFLOW} 缺 have_creds=false 分支（缺 Maven 凭据时无法跳过 deploy）")
     return problems
 
 
@@ -340,6 +347,12 @@ GOOD_WORKFLOW = ("jobs:\n"
                  "      - run: |\n"
                  "          TAG_VERSION=\"${TAG#v}\"\n"
                  "      - run: python3 scripts/check-release-version.py --tag v1\n"
+                 "      - name: Write Maven settings\n"
+                 "        id: maven-creds\n"
+                 "        run: echo \"have_creds=false\" >> \"$GITHUB_OUTPUT\"\n"
+                 "      - name: deploy\n"
+                 "        if: steps.maven-creds.outputs.have_creds == 'true'\n"
+                 "        run: mvn deploy\n"
                  + NOTES_STEP +
                  "      - uses: aquasecurity/trivy-action@v0.36.0\n")
 
@@ -545,6 +558,16 @@ def self_test():
         _write(os.path.join(root, CI_WORKFLOW), _read(os.path.join(root, CI_WORKFLOW)).replace(
             "cosign sign", "echo skip"))
         results.append(_expect(collect(root), "没有 cosign sign", "缺 cosign sign 必须拦下"))
+
+        # ---- 第 9 项：缺 Maven 凭据时跳过 deploy（Maven Central 凭据可选）----
+        _make_repo(root)
+        _write(wf_path, GOOD_WORKFLOW.replace(
+            "        if: steps.maven-creds.outputs.have_creds == 'true'\n", ""))
+        results.append(_expect(collect(root), "缺凭据跳过", "去掉 deploy 的凭据门必须拦下"))
+
+        _make_repo(root)
+        _write(wf_path, GOOD_WORKFLOW.replace("have_creds=false", "have_creds=true"))
+        results.append(_expect(collect(root), "have_creds=false", "缺凭据分支缺失必须拦下"))
 
     good = all(results)
     print("self-check OK" if good else "self-check FAILED")

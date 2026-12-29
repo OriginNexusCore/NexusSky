@@ -162,6 +162,10 @@ cosign verify ghcr.io/originnexuscore/nexussky/cloud-backend:sha-<short> \
    > 2026-12-27 修：原窗口只有 30 分钟、短于 CI 墙钟，给「CI 还没跑完」的提交打 tag 必然超时。
 1. **版本对齐校验**：`set-release-version.py <TAG_VERSION>` + `check-release-version.py --tag <TAG>` + `--check`。
 2. **构建 + GPG 签名 + Maven deploy**：`mvn -pl sdk-java -P release deploy`，签名密钥来自仓库 secret（`GPG_KEY_ID` / `GPG_PASSPHRASE`）。
+   > 2026-12-29：`MAVEN_REPOSITORY_USERNAME` / `MAVEN_REPOSITORY_PASSWORD` **可选**——缺凭据时这一步自动跳过并打
+   > `::warning::`（本次只产出 GitHub Release 附件 + SBOM，PyPI 产物照旧由步骤 3 的风格构建并挂附件）；要发
+   > Maven Central 时才需要配齐（Sonatype 账号 + `io.aerofleet` namespace）。`MAVEN_REPOSITORY_URL` 未设时用
+   > pom 默认的 OSSRH staging 地址（不再以空串覆盖）。
 3. **SBOM（CycloneDX）**：`trivy-action@v0.36.0` 扫 `sdk-java/target`（jar + sources + javadoc）。
 4. **GitHub Release**：notes 取 `CHANGELOG.md` 里 `## [X.Y.Z]` 小节（`scripts/extract-release-notes.py`，
    版本号按字面匹配、带自测），没有该小节则回退 `--generate-notes`；上传 jar/asc/sdk-python/sbom。
@@ -169,8 +173,10 @@ cosign verify ghcr.io/originnexuscore/nexussky/cloud-backend:sha-<short> \
    > 整理成一个 `## [X.Y.Z]` 小节（或接受自动汇总的 notes）。
 
 > ⚠ **这条发布链从未端到端跑通**（2026-12-27 核实：`gh run list --workflow release.yml` 为空、
-> `gh release list` 为空、仓库级 variables/secrets 均为 0）。首次真发版前必须：配齐上述 secrets/variables，
-> 并打一个演练 tag 走完全程。
+> `gh release list` 为空、仓库级 variables/secrets 均为 0）。**2026-12-29 更新**：GPG 三件套已写入仓库
+> secrets（本机 2026-09-25 生成的 key `7D28266FB71FA767`，无口令；GPG_PASSPHRASE 为占位值）；
+> Maven Central 凭据可选（缺则 deploy 自动跳过）。首次真发版前仍需：把待发布内容整理成 `## [X.Y.Z]` 小节、
+> 打一个演练 tag 走完全程。
 
 > SDK 发布细节（旧流程为何废弃、`publish-maven.sh` 与 `-P release` 的关系）见
 > [`docs/RELEASE.md`](RELEASE.md)；本文只做流程索引。
