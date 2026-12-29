@@ -17,6 +17,9 @@
 - PR-D（#482）：遥测派生读面（Mesh / CellTower / DisasterComm / 通信质量 / 卫星链路 / 空地协同 /
   离线报警）逐端点租户过滤 + 离线报警租户归属；PR-E（#486）：拓扑/灾害 WS 推送帧按租户域逐份渲染
   （`broadcastByTenantScope` + `DeviceRegistry.isVisibleToScope`）。
+- PR-D/E 复核补修：`SatLinkPusher` 路由决策改按租户域逐份渲染——reporter 与 `pathNodes` 中任一已登记设备
+  对当前域不可见即整条隐藏，不再只按 reporter 归属分桶（修复 #482 遗留的跨租户 `pathNodes` 泄露）；
+  卫星链路状态/过境计划属公共基础设施，各域仍可见。
 - 决策项收口：应急暂停原因按事件落库 + 重叠应急不误恢复（1B，#484）；调度 200+false 宽容语义文档化、
   变异门 PR 路径触发、场景模板 OBSERVER 复核、citytwin 归属口径（2A/4D/5A/6A，#485）。
 - 其它：全局基础设施视图收紧仅 ADMIN（#459）、prod 空 license key 拒绝启动（#458）、WS 连接限流

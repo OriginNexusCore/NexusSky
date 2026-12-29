@@ -5,13 +5,23 @@ import io.aerofleet.cloud.api.dto.CellTowerSnapshot;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot;
 import io.aerofleet.cloud.api.service.CellTowerTopologyService;
 import io.aerofleet.cloud.api.service.MeshTopologyService;
+import io.aerofleet.cloud.api.service.SatLinkMonitorService;
 import io.aerofleet.cloud.api.ws.TelemetryWebSocketHandler;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.cloud.security.JwtTokenProvider;
+import io.aerofleet.cloud.security.Role;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
 
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,9 +29,14 @@ import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.awaitility.Awaitility.await;
 
 /**
  * 拓扑推送按租户域逐份渲染（口径-6，2026-12-29 PR-E）。
@@ -316,5 +331,174 @@ class PusherTenantScopeTest {
         pusher.pushDisasterStatus(Map.of("mode", "active"));
 
         verify(handler).broadcastPublicInfra(anyString());
+    }
+
+    // =====================================================================
+    // SatLinkPusher
+    // =====================================================================
+
+    private static SatLinkMonitorService satLinkMonitor() {
+        SatLinkMonitorService monitor = mock(SatLinkMonitorService.class);
+        when(monitor.currentVersion()).thenReturn(5L);
+        when(monitor.getAllLinkStatuses()).thenReturn(Map.of(
+                10, new SatLinkMonitorService.SatLinkSnapshot(
+                        10, 1, 45, 180, 80, 25, 100_000L, 3, 50_000L, true)));
+        when(monitor.getCurrentStrategy()).thenReturn("NEAR_FIRST");
+        when(monitor.getRouteDecisions()).thenReturn(List.of(
+                // reporter 1（租户 7）：路径 200 是基础设施，两端与 reporter 都可见 → 租户 7 保留
+                new SatLinkMonitorService.RouteDecisionSnapshot(
+                        0, 4, 2, 40, List.of(1, 200, 3), 0, "near", 1000L, 1),
+                // reporter 1（租户 7）：路径混入租户 8 的已登记设备 2 → 必须整条隐藏
+                new SatLinkMonitorService.RouteDecisionSnapshot(
+                        0, 4, 2, 40, List.of(1, 2), 0, "near", 1001L, 1),
+                // reporter 2（租户 8）：路径 2 → 300（基础设施）→ 同租户，无租户 7 节点 → 租户 8 保留
+                new SatLinkMonitorService.RouteDecisionSnapshot(
+                        0, 4, 2, 40, List.of(2, 300), 0, "near", 1002L, 2),
+                // reporter 999 未知基础设施：路径含租户 7 可见设备 1 → 基础设施 reporter 也按两端判定
+                new SatLinkMonitorService.RouteDecisionSnapshot(
+                        0, 4, 2, 40, List.of(999, 1), 0, "near", 1003L, 999)));
+        return monitor;
+    }
+
+    private static List<Integer> decisionTimestamps(Integer scope, Function<Integer, String> renderer) {
+        Map<String, Object> frame = parseUnchecked(renderer.apply(scope));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> decisions = (List<Map<String, Object>>) frame.get("routeDecisions");
+        return decisions.stream().map(d -> ((Number) d.get("timestamp")).intValue()).toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseUnchecked(String json) {
+        try {
+            return MAPPER.readValue(json, Map.class);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("卫星路由决策：逐域过滤 reporter 与 pathNodes 已登记设备（任一端不可见整条隐藏），公共卫星状态仍各域可见")
+    void satLinkPusherRendersPerTenantScope() throws Exception {
+        TelemetryWebSocketHandler handler = mockHandler();
+        SatLinkPusher pusher = new SatLinkPusher(handler, satLinkMonitor(), MAPPER, registry());
+
+        pusher.pushOnce();
+        Function<Integer, String> renderer = captureRenderer(handler);
+
+        // 租户 7：保留 1000（两端可见 + 基础设施 200），隐藏 1001（路径含租户 8 设备 2）与 1002（reporter 2）；
+        // 1003 的 reporter 999 是未登记基础设施，但路径含租户 7 的 1。
+        @SuppressWarnings("unchecked")
+        Map<String, Object> frame7 = parse(renderer.apply(7));
+        List<Map<String, Object>> decisions7 = (List<Map<String, Object>>) frame7.get("routeDecisions");
+        assertThat(decisionTimestamps(7, renderer)).containsExactly(1000, 1003);
+        @SuppressWarnings("unchecked")
+        List<Integer> firstPath = (List<Integer>) decisions7.get(0).get("pathNodes");
+        assertThat(firstPath)
+                .containsExactly(1, 200, 3);
+        assertThat((List<?>) frame7.get("satLinks")).hasSize(1);
+        assertThat(frame7.get("strategy")).isEqualTo("NEAR_FIRST");
+
+        // 租户 8：1002 保留；1001 的 reporter 1 不可见，1003 的路径含租户 7 的 1 → 均隐藏
+        assertThat(decisionTimestamps(8, renderer)).containsExactly(1002);
+
+        // 全局域：不过滤，四条全在
+        assertThat(decisionTimestamps(null, renderer)).containsExactly(1000, 1001, 1002, 1003);
+    }
+
+    @Test
+    @DisplayName("卫星路由决策：无注册表时租户域不含任何决策（fail-closed），全局域照常")
+    void satLinkPusherWithoutRegistryFailsClosedForTenants() throws Exception {
+        TelemetryWebSocketHandler handler = mockHandler();
+        SatLinkPusher pusher = new SatLinkPusher(handler, satLinkMonitor(), MAPPER);
+
+        pusher.pushOnce();
+        Function<Integer, String> renderer = captureRenderer(handler);
+
+        assertThat(decisionTimestamps(7, renderer)).isEmpty();
+        assertThat(decisionTimestamps(null, renderer)).containsExactly(1000, 1001, 1002, 1003);
+        // 卫星链路状态不依赖设备归属，各域都保留
+        @SuppressWarnings("unchecked")
+        Map<String, Object> frame7 = parse(renderer.apply(7));
+        assertThat((List<?>) frame7.get("satLinks")).hasSize(1);
+    }
+
+    // =====================================================================
+    // 真实 handler 端到端：SatLinkPusher → broadcastByTenantScope → 会话投递
+    // =====================================================================
+
+    private static WebSocketSession connectedSession(TelemetryWebSocketHandler handler,
+                                                     JwtTokenProvider tokens,
+                                                     String id, Integer tenantId) throws Exception {
+        return connectedSession(handler, tokens, id, tenantId, Role.OPERATOR);
+    }
+
+    private static WebSocketSession connectedSession(TelemetryWebSocketHandler handler,
+                                                     JwtTokenProvider tokens,
+                                                     String id, Integer tenantId, Role role) throws Exception {
+        WebSocketSession session = mock(WebSocketSession.class);
+        when(session.getId()).thenReturn(id);
+        when(session.isOpen()).thenReturn(true);
+        when(session.getAttributes()).thenReturn(new HashMap<>());
+        when(session.getHandshakeHeaders()).thenReturn(new HttpHeaders());
+        when(session.getRemoteAddress()).thenReturn(new InetSocketAddress("10.9.9.1", 40000));
+        String jwt = tokens.generateToken("ws-user-" + id, role, tenantId,
+                Duration.ofMinutes(10));
+        when(session.getUri()).thenReturn(new URI("ws://gcs.local/ws/telemetry?token=" + jwt));
+        handler.afterConnectionEstablished(session);
+        return session;
+    }
+
+    private static List<String> payloadsOf(WebSocketSession session) {
+        ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(
+                () -> verify(session, atLeastOnce()).sendMessage(captor.capture()));
+        return captor.getAllValues().stream().map(TextMessage::getPayload).toList();
+    }
+
+    /**
+     * 用真实 {@link TelemetryWebSocketHandler} + 三个模拟会话验证逐域投递：
+     * 租户 7 会话看不到租户 8 设备 2 的 pathNodes；全局会话看到全量；租户 8 只看自己的决策。
+     */
+    @Test
+    @DisplayName("卫星路由决策端到端：真实 handler 按域投递，租户 7 帧不含租户 8 的 pathNodes")
+    void satLinkPusherDeliversScopedFramesThroughRealHandler() throws Exception {
+        JwtTokenProvider tokens = new JwtTokenProvider(
+                "ws-pusher-test-secret-0123456789abcdef-0123456789abcdef");
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1); registry.assignTenant(1, 7);
+        registry.registerIfAbsent(2); registry.assignTenant(2, 8);
+        registry.registerIfAbsent(3); registry.assignTenant(3, 7);
+
+        TelemetryWebSocketHandler handler = new TelemetryWebSocketHandler(
+                tokens, registry, false, false, 10, 20, MAPPER);
+        WebSocketSession s7 = connectedSession(handler, tokens, "T7", 7);
+        WebSocketSession s8 = connectedSession(handler, tokens, "T8", 8);
+        // 无租户 + ADMIN 才解析为全局管理员域（null）；OPERATOR+空租户会落到 NO_ACCESS 哨兵
+        WebSocketSession global = connectedSession(handler, tokens, "G", null, Role.ADMIN);
+
+        SatLinkPusher pusher = new SatLinkPusher(handler, satLinkMonitor(), MAPPER, registry);
+        pusher.pushOnce();
+        // 等扇出线程把各域帧发完；handler.drained() 是包级私有，用会话级 verify 替代
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(
+                () -> verify(global, atLeastOnce()).sendMessage(any(TextMessage.class)));
+
+        List<String> payloads7 = payloadsOf(s7);
+        verify(s7, times(1)).sendMessage(any(TextMessage.class));
+        assertThat(payloads7).hasSize(1);
+        assertThat(payloads7.get(0)).contains("\"sat-link\"");
+        assertThat(payloads7.get(0)).doesNotContain("\"pathNodes\":[1,2]");
+        assertThat(payloads7.get(0)).doesNotContain("\"timestamp\":1001");
+        assertThat(payloads7.get(0)).doesNotContain("\"timestamp\":1002");
+
+        List<String> payloads8 = payloadsOf(s8);
+        assertThat(payloads8).hasSize(1);
+        assertThat(payloads8.get(0)).contains("\"timestamp\":1002");
+        assertThat(payloads8.get(0)).doesNotContain("\"timestamp\":1000");
+
+        List<String> payloadsGlobal = payloadsOf(global);
+        assertThat(payloadsGlobal).hasSize(1);
+        assertThat(payloadsGlobal.get(0)).contains("\"timestamp\":1000")
+                .contains("\"timestamp\":1001").contains("\"timestamp\":1002")
+                .contains("\"timestamp\":1003");
     }
 }
