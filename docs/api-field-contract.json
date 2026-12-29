@@ -1,5 +1,242 @@
 {
   "views": {
+    "airground.evaluate": {
+      "desc": "POST air-ground coordination evaluate (write endpoint)",
+      "keys": [
+        "assessToDeploySec",
+        "avgBatteryPct",
+        "connectivityRate",
+        "consumption",
+        "coordinationId",
+        "coverageRate",
+        "deployToExecuteSec",
+        "deviceCount",
+        "deviceCoverageRate",
+        "droneCount",
+        "meshNodes",
+        "receiveToAssessSec",
+        "status",
+        "timestamp",
+        "timing",
+        "totalResponseSec"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mission/emergency/AirGroundCoordinationController.java#evaluateCoordination"
+    },
+    "airground.report": {
+      "desc": "GET air-ground coordination report",
+      "keys": [
+        "alarmEventId",
+        "cmdId",
+        "coordinationId",
+        "evaluationSummary",
+        "generatedAtMs",
+        "overview",
+        "phaseTimeline",
+        "planId",
+        "recommendations",
+        "status",
+        "summary"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mission/emergency/AirGroundCoordinationController.java#getCoordinationReport"
+    },
+    "airground.start": {
+      "desc": "POST air-ground coordination start (write endpoint)",
+      "keys": [
+        "alarmEventId",
+        "cmdId",
+        "coordinationId",
+        "message",
+        "phase",
+        "planId",
+        "status",
+        "timestamp"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mission/emergency/AirGroundCoordinationController.java#startCoordination"
+    },
+    "alarms.event": {
+      "desc": "GET /api/v1/alarms/events row",
+      "keys": [
+        "acknowledged",
+        "alt",
+        "description",
+        "eventType",
+        "id",
+        "lat",
+        "lon",
+        "severity",
+        "sourceDeviceId",
+        "sourceDeviceName",
+        "timestampMs"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/alarm/AlarmController.java#eventToMap"
+    },
+    "alarms.rule": {
+      "desc": "alarm rule view",
+      "keys": [
+        "actionType",
+        "altitudeM",
+        "droneCount",
+        "enabled",
+        "id",
+        "matchDeviceIds",
+        "matchEventType",
+        "matchSeverity",
+        "name",
+        "targetLat",
+        "targetLon",
+        "targetRadiusM",
+        "taskTemplate"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/alarm/AlarmController.java#ruleToMap"
+    },
+    "auth.login": {
+      "desc": "POST /api/v1/auth/login response (write endpoint)",
+      "keys": [
+        "expiresIn",
+        "role",
+        "tenantId",
+        "token",
+        "username"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/security/AuthController.java#login"
+    },
+    "celltower.snapshot": {
+      "desc": "cell tower snapshot view",
+      "keys": [
+        "capacityUtilization",
+        "cellType",
+        "cellTypeName",
+        "centerLat",
+        "centerLon",
+        "connectedSysid",
+        "connectedTerminals",
+        "coverageRadiusM",
+        "lastUpdateMs",
+        "sysid",
+        "terminalId",
+        "terminalType",
+        "terminals"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/api/controller/CellTowerController.java#snapshotView"
+    },
+    "comm.linkQuality": {
+      "desc": "comm link-quality row",
+      "keys": [
+        "bandwidthKbps",
+        "jitterMs",
+        "latencyMs",
+        "linkType",
+        "measuredFields",
+        "packetLossPct",
+        "rssiDbm",
+        "score",
+        "simulated",
+        "sysid",
+        "timestamp"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/commadapt/CommSituationController.java#linkQualityToMap"
+    },
+    "comm.linkQualityLedger": {
+      "desc": "link quality ledger view",
+      "keys": [
+        "avgBandwidthKbps",
+        "avgJitterMs",
+        "avgLatencyMs",
+        "avgPacketLossPct",
+        "avgRssiDbm",
+        "avgScore",
+        "computedAt",
+        "dominantBestLink",
+        "gradeA",
+        "gradeB",
+        "gradeC",
+        "gradeD",
+        "gradeF",
+        "periodDay",
+        "qualityLabel",
+        "sampleCount",
+        "tenantId"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/commadapt/LinkQualityLedgerController.java#view"
+    },
+    "comm.topology": {
+      "desc": "GET /api/v1/comm/topology",
+      "keys": [
+        "CELLULAR",
+        "MESH",
+        "SATELLITE",
+        "description",
+        "failedCount",
+        "failedDrones",
+        "linkType",
+        "priority",
+        "status"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/commadapt/CommSituationController.java#getTopology"
+    },
+    "defect.view": {
+      "desc": "defect view",
+      "keys": [
+        "confidence",
+        "createdAt",
+        "id",
+        "kind",
+        "lastSeenAt",
+        "lat",
+        "lon",
+        "note",
+        "severity",
+        "source",
+        "status",
+        "towerNo"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/defect/DefectController.java#defectView"
+    },
+    "delivery.view": {
+      "desc": "delivery task view",
+      "keys": [
+        "alt",
+        "arriveTimeMs",
+        "currentIndex",
+        "deliveryId",
+        "dropAccuracyM",
+        "dropTimeMs",
+        "index",
+        "lat",
+        "lon",
+        "payloadId",
+        "payloadVolumeL",
+        "payloadWeightKg",
+        "progress",
+        "remainingSites",
+        "sites",
+        "state"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mission/delivery/DeliveryController.java#view"
+    },
+    "dock.metrics": {
+      "desc": "dock metrics (GET /docks/metrics)",
+      "keys": [
+        "availabilityPct",
+        "avgChargeTimeMin",
+        "batterySwaps",
+        "day",
+        "days",
+        "dockId",
+        "doorCycles",
+        "faultCount",
+        "flightMinutes",
+        "onlineSeconds",
+        "perDay",
+        "sn",
+        "sorties",
+        "state",
+        "summary",
+        "tempExcursions",
+        "utilizationPct"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/dock/DockMetricsService.java#metrics"
+    },
     "docks.runView": {
       "desc": "dock run log view",
       "keys": [
@@ -180,6 +417,493 @@
         "yaw"
       ],
       "source": "cloud-backend/src/main/java/io/aerofleet/cloud/api/dto/DroneViews.java#telemetry"
+    },
+    "emergency.command": {
+      "desc": "emergency command view",
+      "keys": [
+        "alt",
+        "assessmentResult",
+        "assignedDrones",
+        "closedTimeMs",
+        "communicationRelay",
+        "currentPhase",
+        "currentPhaseDisplay",
+        "deploymentPlan",
+        "description",
+        "estimatedDurationMin",
+        "evaluationResult",
+        "executionLog",
+        "id",
+        "incidentType",
+        "incidentTypeDisplay",
+        "lat",
+        "location",
+        "lon",
+        "phaseHistorySize",
+        "planName",
+        "receiveTimeMs",
+        "reporterContact",
+        "reporterName",
+        "severity",
+        "severityLevel",
+        "strategy",
+        "summary"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mission/emergency/EmergencyCommandController.java#toMap"
+    },
+    "env.payloadLedger": {
+      "desc": "env payload ledger view",
+      "keys": [
+        "avgDeviceTempC",
+        "avgHumidity",
+        "avgWindResistance",
+        "computedAt",
+        "dominantPayloadType",
+        "droneCount",
+        "maxDeviceTempC",
+        "maxWindResistance",
+        "periodDay",
+        "sampleCount",
+        "tenantId"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/env/EnvPayloadLedgerController.java#view"
+    },
+    "env.weatherLedger": {
+      "desc": "env weather ledger view",
+      "keys": [
+        "avgGust",
+        "avgHumidity",
+        "avgRainRate",
+        "avgTemperature",
+        "avgVisibility",
+        "avgWindDirection",
+        "avgWindSpeed",
+        "clearCount",
+        "cloudyCount",
+        "computedAt",
+        "dominantWeather",
+        "droneCount",
+        "fogCount",
+        "periodDay",
+        "rainCount",
+        "sampleCount",
+        "snowCount",
+        "tenantId"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/env/EnvWeatherLedgerController.java#view"
+    },
+    "formation.view": {
+      "desc": "formation view",
+      "keys": [
+        "formationId",
+        "heading",
+        "leader",
+        "members",
+        "online",
+        "shape",
+        "spacing",
+        "state",
+        "sysid",
+        "targetAlt",
+        "targetLat",
+        "targetLon",
+        "version"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mission/formation/FormationController.java#formationView"
+    },
+    "gate.approval": {
+      "desc": "gate approval view",
+      "keys": [
+        "action",
+        "createdAt",
+        "decidedAt",
+        "decidedBy",
+        "decisionReason",
+        "executed",
+        "executionError",
+        "expiresAt",
+        "id",
+        "params",
+        "source",
+        "status",
+        "sysid",
+        "tenantId"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/gate/ApprovalController.java#approvalView"
+    },
+    "geofence.zone": {
+      "desc": "geofence zone view (create/update/list)",
+      "keys": [
+        "action",
+        "centerLat",
+        "centerLon",
+        "createdAtMs",
+        "enabled",
+        "fenceType",
+        "id",
+        "lat",
+        "lon",
+        "name",
+        "points",
+        "proximityBufferM",
+        "radiusM",
+        "type"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/geofence/GeofenceController.java#zoneToMap"
+    },
+    "health.droneLedger": {
+      "desc": "drone status ledger view",
+      "keys": [
+        "avgScore",
+        "computedAt",
+        "dominantGrade",
+        "droneCount",
+        "gradeA",
+        "gradeB",
+        "gradeC",
+        "gradeD",
+        "gradeF",
+        "periodDay",
+        "sampleCount",
+        "statusCritical",
+        "statusHealthy",
+        "statusLabel",
+        "statusWarning",
+        "tenantId"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/health/DroneStatusLedgerController.java#view"
+    },
+    "inspection.report": {
+      "desc": "inspection report view",
+      "keys": [
+        "actualDurationMin",
+        "anomaliesBySeverity",
+        "distanceFlownKm",
+        "generatedAt",
+        "id",
+        "recommendations",
+        "routeCoveragePct",
+        "summary",
+        "taskId",
+        "templateId",
+        "totalAnomalies",
+        "totalPhotos"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/inspection/InspectionReportController.java#reportToMap"
+    },
+    "inspection.template": {
+      "desc": "inspection template summary",
+      "keys": [
+        "altitudeM",
+        "cameraAngleDeg",
+        "description",
+        "estimatedDurationMin",
+        "id",
+        "industryType",
+        "name",
+        "overlapPct",
+        "routeType",
+        "speedMps",
+        "totalDistanceKm"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/inspection/InspectionController.java#templateSummary"
+    },
+    "license.info": {
+      "desc": "GET /api/v1/license/info",
+      "keys": [
+        "active",
+        "devEdition",
+        "expired",
+        "expiryDate",
+        "issuedAt",
+        "issuedTo",
+        "maxDevices",
+        "modules",
+        "productName",
+        "tenantId",
+        "tier",
+        "tierBindingEnforced",
+        "tierBindingViolation",
+        "tierDisplayName"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/license/LicenseController.java#info"
+    },
+    "mapping.createTask": {
+      "desc": "POST /api/v1/mapping/tasks response (write endpoint)",
+      "keys": [
+        "altitudeM",
+        "assignedSysid",
+        "gsdCm",
+        "id",
+        "name",
+        "overlapPct",
+        "sidelapPct",
+        "status",
+        "type",
+        "waypointCount"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mapping/MappingController.java#createTask"
+    },
+    "mapping.task": {
+      "desc": "mapping task summary",
+      "keys": [
+        "altitudeM",
+        "assignedSysid",
+        "gsdCm",
+        "id",
+        "name",
+        "overlapPct",
+        "photosCaptured",
+        "progressPct",
+        "sidelapPct",
+        "status",
+        "type"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/mapping/MappingController.java#taskSummary"
+    },
+    "offlineAlarm.event": {
+      "desc": "offline alarm event view",
+      "keys": [
+        "alt",
+        "cachedAtMs",
+        "description",
+        "deviceId",
+        "deviceName",
+        "eventType",
+        "lat",
+        "lon",
+        "severity",
+        "timestampMs"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/surveillance/offline/OfflineAlarmController.java#offlineAlarmEventView"
+    },
+    "report.operations": {
+      "desc": "operations report",
+      "keys": [
+        "batteryUsedPct",
+        "cost",
+        "costPerHour",
+        "defects",
+        "distanceKm",
+        "flightMinutes",
+        "from",
+        "groupBy",
+        "groups",
+        "key",
+        "sorties",
+        "summary",
+        "to",
+        "topSorties"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/report/OperationsReportService.java#report"
+    },
+    "restriction.zone": {
+      "desc": "restriction zone view",
+      "keys": [
+        "centerLat",
+        "centerLon",
+        "fenceType",
+        "fetchedAtMs",
+        "lat",
+        "lon",
+        "name",
+        "points",
+        "radiusM",
+        "source",
+        "type",
+        "zoneId"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/geofence/RestrictionController.java#restrictionZoneToMap"
+    },
+    "rid.snapshot": {
+      "desc": "GET /api/v1/rid/snapshot row",
+      "keys": [
+        "altitudeBarometric",
+        "altitudeGeodetic",
+        "areaCeiling",
+        "areaCount",
+        "areaFloor",
+        "areaRadius",
+        "basicId",
+        "description",
+        "descriptionType",
+        "direction",
+        "idType",
+        "lastReceivedTime",
+        "latitude",
+        "location",
+        "longitude",
+        "operatorId",
+        "operatorIdType",
+        "operatorLatitude",
+        "operatorLocationType",
+        "operatorLongitude",
+        "ridStatus",
+        "selfId",
+        "speedHorizontal",
+        "speedVertical",
+        "status",
+        "sysid",
+        "system",
+        "timestamp",
+        "uaType",
+        "uasId"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/rid/RidController.java#toSnapshotMap"
+    },
+    "scenario.launch": {
+      "desc": "scenario launch view",
+      "keys": [
+        "assignedDrones",
+        "centerLat",
+        "centerLon",
+        "endTime",
+        "estimatedCoveragePct",
+        "launchId",
+        "launchStatus",
+        "message",
+        "planId",
+        "roleAssignments",
+        "startTime",
+        "status",
+        "templateId",
+        "templateName"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/scenario/ScenarioLaunchController.java#toMap"
+    },
+    "security.apiKey.create": {
+      "desc": "POST /api/v1/auth/keys response (write endpoint)",
+      "keys": [
+        "apiKey",
+        "createdAt",
+        "expiresAt",
+        "keyId",
+        "maskedKey",
+        "name",
+        "role",
+        "scopes",
+        "sysid",
+        "warning"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/security/ApiKeyController.java#createApiKey"
+    },
+    "security.apiKey.masked": {
+      "desc": "API key masked view",
+      "keys": [
+        "createdAt",
+        "expiresAt",
+        "keyId",
+        "lastUsedAt",
+        "maskedKey",
+        "name",
+        "revoked",
+        "role",
+        "scopes",
+        "sysid"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/security/ApiKeyController.java#toMaskedDto"
+    },
+    "sensing.tracks": {
+      "desc": "sensing tracks list",
+      "keys": [
+        "alert",
+        "altM",
+        "classification",
+        "confidence",
+        "firstSeenMs",
+        "headingDeg",
+        "lastSeenMs",
+        "lat",
+        "lon",
+        "nearestFleetM",
+        "sourceId",
+        "sourceType",
+        "speedMps",
+        "trackId",
+        "trackKey"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/sensing/SensingTrackService.java#tracks"
+    },
+    "surveillance.device": {
+      "desc": "surveillance device view",
+      "keys": [
+        "browserPlayable",
+        "capabilities",
+        "eventsSupport",
+        "id",
+        "ip",
+        "lastHeartbeatMs",
+        "mediaSupport",
+        "name",
+        "onlineCameras",
+        "port",
+        "ptzSupport",
+        "rawCapabilities",
+        "rtspUrl",
+        "snapshotUrl",
+        "status",
+        "totalCameras",
+        "username",
+        "vendor"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/surveillance/SurveillanceController.java#deviceView"
+    },
+    "thermal.status": {
+      "desc": "GET /api/v1/thermal/{sysid}/status",
+      "keys": [
+        "hotspotCount",
+        "hotspotTruncated",
+        "hotspots",
+        "items",
+        "lat",
+        "lon",
+        "sysid",
+        "tempC",
+        "tempMax",
+        "tempMean",
+        "tempMin",
+        "tempStdDev",
+        "total",
+        "u",
+        "updatedAtMs",
+        "v"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/api/controller/ThermalController.java#status"
+    },
+    "vision.multispectralTask": {
+      "desc": "multispectral task view",
+      "keys": [
+        "bands",
+        "completedAt",
+        "createdAt",
+        "ndviMax",
+        "ndviMean",
+        "ndviMin",
+        "result",
+        "state",
+        "sysid",
+        "taskId",
+        "vegetationCoverage"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/vision/MultispectralTaskService.java#toView"
+    },
+    "vision.thermalTask": {
+      "desc": "thermal task view",
+      "keys": [
+        "completedAt",
+        "createdAt",
+        "hotspotCount",
+        "hotspotThreshold",
+        "result",
+        "state",
+        "sysid",
+        "taskId",
+        "tempMax",
+        "tempMean",
+        "tempMin",
+        "tempStdDev"
+      ],
+      "source": "cloud-backend/src/main/java/io/aerofleet/cloud/vision/ThermalTaskService.java#toView"
     }
   }
 }

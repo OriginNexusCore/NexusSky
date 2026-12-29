@@ -16,6 +16,14 @@
 
 ## [Unreleased]
 
+### feat(contract) — 响应字段契约从 7 视图扩到 44 视图（含 5 个写端点响应）
+
+2026-12-30 收口 12-27 报告 P1 项 8 的字段契约部分（「只守 7/440 视图 = 1.6%」）：
+
+- `scripts/check-api-field-contract.py` 的 `VIEWS` 从 7 → **44**（新增 37 个视图）：告警事件/规则、围栏/限制区、RID 快照、通信拓扑/链路质量、基站快照、编队、配送、运营报表、机巢指标、缺陷、巡检模板/报告、测绘任务、感知轨迹、安防设备、离线报警、健康/环境/链路质量/载荷环境台账、审批、License、场景发射、应急指令、空地协同（start/evaluate/report）、热成像/多光谱任务、热成像状态；**写端点响应** 5 个：`POST /auth/login`、`POST /auth/keys`（+ toMaskedDto）、`POST /mapping/tasks`、`POST air-ground start/evaluate`。
+- `docs/api-field-contract.json` 重新生成（44 视图，+724 行）；删键/改名 = 破坏性变更（红），加键 = 兼容（info），口径不变。
+- 契约门禁自测（extraction / inherits / unknown view / zero-key rejected）保持通过；无测试改动（Java / 前端计数不变）。
+
 ### docs(changelog) — CHANGELOG 归档 + 顶层小节 ≤2 门禁（取代 396 节平铺计数）
 
 2026-12-30 归档（12-27 报告 P2 项 9）：
