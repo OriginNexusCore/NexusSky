@@ -1,8 +1,78 @@
 # NexusSky 变更日志（归档）
 
-> **冻结（2026-12-30）**：本文件收录归档前 `CHANGELOG.md` 的历史内容（395 个 `## [Unreleased]` 时间线小节、`## [0.1.0-SNAPSHOT]` 初始骨架、旧「结构说明 + 版本索引」块），只读不改写。当前变更见 [CHANGELOG.md](../CHANGELOG.md)；归档后的结构门禁是 `scripts/check-repo-hygiene.py` 第 2 项（顶层 `## ` 小节 ≤2）。
+> **冻结（2026-12-30）**：本文件收录归档前 `CHANGELOG.md` 的历史内容（395 个 `## [Unreleased]` 时间线小节、`## [0.1.0-SNAPSHOT]` 初始骨架、旧「结构说明 + 版本索引」块），以及后续发版时移入的已发布版本小节；历史条目只读不改写，新归档只在本文件顶部追加。当前变更见 [CHANGELOG.md](../CHANGELOG.md)；归档后的结构门禁是 `scripts/check-repo-hygiene.py` 第 2 项（顶层 `## ` 小节 ≤2）。
 
 ---
+
+## [1.0.8] — 首次 tag 触发的端到端发布（release.yml）：v1.0.7 之后 336 commits（租户面收口 / 协议栈 / 持久化 / 门禁）
+
+2026-12-29。发布基点：`87f0b2cd`（2026-12-29 推送 origin/master）。判定口径：v1.0.7..v1.0.8 =
+336 commits（全 squash，0 merge；含本发布记录提交），0 个 `!` 破坏性变更。这是 `release.yml` 建立（2026-12-02）以来
+首次由 tag 触发的发布演练：版本对齐 → Java SDK 构建 → Python SDK 构包 → GPG 签名 →（无 Maven Central
+凭据时跳过 deploy）→ CycloneDX SBOM → GitHub Release；master 推送的镜像带 cosign keyless 签名。
+发布版本号 1.0.8 由 `scripts/set-release-version.py` 按 tag 在发布 runner 上即时改写（开发期 pom 保持
+`0.1.0-SNAPSHOT`、sdk-python 保持 PEP 440 口径，不提交回仓库）。
+
+### 1. 安全 / 租户隔离（本版最大主题）
+
+- 租户面收口 H1–H4（#473）+ H5–H8（#476）+ 复核两处（#481）：TenantFilter fail-closed、sysid body/query
+  统一守卫、资源 ID 归属、报警跨租户 upsert 409、设备引用登记门禁、按 id 资源归属、机队级读泄露清单、
+  编排/报警链作用域。
+- PR-D（#482）：遥测派生读面（Mesh / CellTower / DisasterComm / 通信质量 / 卫星链路 / 空地协同 /
+  离线报警）逐端点租户过滤 + 离线报警租户归属；PR-E（#486）：拓扑/灾害 WS 推送帧按租户域逐份渲染
+  （`broadcastByTenantScope` + `DeviceRegistry.isVisibleToScope`）。
+- 决策项收口：应急暂停原因按事件落库 + 重叠应急不误恢复（1B，#484）；调度 200+false 宽容语义文档化、
+  变异门 PR 路径触发、场景模板 OBSERVER 复核、citytwin 归属口径（2A/4D/5A/6A，#485）。
+- 其它：全局基础设施视图收紧仅 ADMIN（#459）、prod 空 license key 拒绝启动（#458）、WS 连接限流
+  XFF 取信门（#316）、网关 UDP 摄入准入加固（#322）、限流在 Redis 故障时显式分流（#244/#245）、
+  API Key scopes 与发布/部署加固（#448）。
+
+### 2. 协议栈与设备接入
+
+- GB28181：signaling（真 SIP over UDP，#258）→ media（RTP/PS，#263）→ adapter 接线（#272）→
+  REGISTER 摘要鉴权（#325）→ 事件面 501 收口（#183）；外加两个厂商开放平台契约层：Dahua ICC
+  OpenAPI（#264）/ Hikvision iSecure Center（#266）。
+- 机巢：DJI Cloud API 第二栈（SPI 命令 → flight_task，#296）、DJI 物模型帧形状对齐（#256）、
+  机巢 MQTT transport 真链路（#254/#257）。
+- 其它：ONVIF live 客户端 + PullPoint 事件订阅（#178/#183）、Insta360 OSC 契约层（#269）、
+  NTRIP 服务层（#173）、MAVLink PARAM 服务族（#305）、EXTENDED_SYS_STATE / AUTOPILOT_VERSION
+  （#155/#158）、PX4/ArduPilot SITL 兼容修复（#169/#192/#197/#212/#214）、通信质量真实遥测接入
+  （#472）、MESH_PAYLOAD 逐目的地转发 + 逐跳转发（#470/#475）、M9 四集成端口（#471）。
+
+### 3. 持久化 / 容量 / 计费
+
+- 持久化 9/9 收官（V32–V37，#181/#182/#186）、审计日志租户维度 + JSONL 故障日志回补（#457）、
+  巡检任务/报告落库（#304）、场景表 CRUD（#347/#348）、审批申请单持久化（#384）。
+- flight_log：任务归因 + 分区切换演练 + 冷热分层 + 租户索引 V51 + 保留期冷归档 + 分区缺失可观测
+  （#344/#346/#416/#417/#418/#419）；备份恢复等体量演练 21.6 GiB / 97.2M 行（#477）。
+- 计量：持久化计量台账（#402）、按租户精确归属报表（#399/#400）、环境/通信/状态等历史采样落库
+  （#404/#405/#410/#412）。
+
+### 4. 交付与发布链
+
+- `release.yml` 打通 tag 触发发布（#398）；三处机械断点修复（#474：verify-ci 等待窗口 / compose
+  镜像仓库前缀 / release notes 提取）；缺 Maven Central 凭据跳过 deploy + 修 MAVEN_REPOSITORY_URL
+  空串覆盖（#488）。
+- 镜像 cosign keyless 签名 + 前端覆盖率阈值抬到 policy 地板（#487）；仓库转入 OriginNexusCore +
+  GHCR 命名空间修正（#461/#463）。
+- sdk-java 暴露 M10 集群调度与 M9 应急编排 API（#374）；OpenAPI 导出含全仓 439 端点（#429）。
+
+### 5. 质量门禁与测试强度
+
+- 变异测试：security/surveillance 基线（0.9514，#421）、变异门 PR 路径触发（#485）。
+- 前端：覆盖率阈值门禁（#359）、jsx-a11y 门禁（#426）、统一二次确认/输入弹窗（#423）、
+  全局错误提示（#204）。
+- 文档与契约门禁：端点数 / 配置键 / HTTP 状态码 / 响应字段契约 / 文档配置键
+  （#150/#163/#202/#203/#332），空 catch 棘轮（#217）、getter 死码判档（#229/#231）、
+  连续重复行卫生检查（#277）。
+- 其它：质量审计 P0/P1（#420）、复核收口（#478/#479）。
+
+### 6. 升级注意
+
+- 0 个 Conventional Commits `!` 破坏性变更。
+- 行为收紧（部署需知晓）：prod 缺 license key 拒绝启动（#458）；全局基础设施视图仅 ADMIN（#459）；
+  租户可见性 fail-closed（未归属设备/围栏/编队只对全局管理员可见，#235/#238/#251/#473/#476）；
+  调度删除/状态流转对他租户与不存在统一 200+false（2A）。
 
 ## [Unreleased] — ci(release): 缺 Maven Central 凭据时跳过 deploy（不判红）+ 修 MAVEN_REPOSITORY_URL 空串覆盖
 
