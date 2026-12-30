@@ -53,6 +53,9 @@ $py = 'E:\dev-tools\python-3.14.3\python.exe'
 多数脚本支持 `--self-test`（先证明门禁能拦真事故、不误拦干净态），少数（如
 `check-maven-incantations.py`、`check-dependency-versions.py`）只有缺省调用。
 
+> 计数类声称（测试数 / 端点数 / 目录数）不用手改：`python scripts/gen-doc-counts.py`
+> 跑四道计数门禁并按它们的输出逐行订正（`--check` 只报告不改）——见 12-27 报告 P2 项 9。
+
 > `check-test-count-docs.py` 读的是**本地 surefire 报告**。刚 rebase/merge 过、还没跑
 > `mvn test` 时，产物比源码旧，门禁会报「不一致」——这是产物过期，不是代码问题。
 > 先 `mvn -o test` 再跑，或直接以 CI 的 `Docs test-count gate`（fresh 构建）为准。

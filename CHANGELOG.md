@@ -17,6 +17,15 @@
 
 ## [Unreleased]
 
+### chore(tooling) — gen-doc-counts.py：四道计数门禁的输出统一解析、按行订正文档计数
+
+2026-12-30 收口 12-27 报告 P2 项 9 的「计数生成化」（`gen-doc-counts.py`）：
+
+- 新增 `scripts/gen-doc-counts.py`：跑 `check-test-count-docs.py`（Java + 可选前端 vitest JSON）/ `check-python-test-count.py`（无 pytest 环境自动跳过并说明）/ `check-claimed-endpoint-count.py` / `check-doc-counts.py` 四道门禁，按它们自己输出的「文件:行号 声称 X … 实测 Y」逐行订正（`--check` 只报告不改；改完自动复核，仍不一致返回 1）。
+- 取代原来「只有 `sync-test-counts.py` 覆盖 Java+前端测试数、其余数字手改」的口径；判据直接来自门禁输出，不另写数字算法。
+- README 脚本数 131→132（新脚本入库自动被 `check-doc-counts` 抓到，正好用新脚本订正）；`docs/release-runbook.md` §2 补一行用法。
+- 本地验证：`gen-doc-counts.py --check` 检出 README 131→132 并自动订正 → 复核通过；第二次 `--check` 输出「与实测一致」（幂等）；`check-doc-counts.py` 通过。无测试改动。
+
 ### refactor(drone-sim) — VirtualDrone 拆分第一批（3406 → 3203 行；3 个协作类）
 
 2026-12-30 收口 12-27 报告 P2 项 9 的 `VirtualDrone.java`（全仓最大文件 3,406 行）第一刀：
