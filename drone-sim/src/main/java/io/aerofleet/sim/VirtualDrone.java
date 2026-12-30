@@ -127,6 +127,8 @@ public final class VirtualDrone implements AutoCloseable {
     private final TerrainModel terrain;
     /** RF link geometry (E1): RSSI vs distance + terrain occlusion. */
     private final RadioEnvironment radio;
+    /** RADIO_STATUS 上报 + 低链路告警状态机（拆到 VirtualDroneRadioLink）。 */
+    private final VirtualDroneRadioLink radioLink;
     /** Geofence polygon + ceiling (disabled when --fence absent). */
     private final GeoFence fence;
     /** Synthetic ground-target world (empty when --targets absent). */
@@ -285,13 +287,9 @@ public final class VirtualDrone implements AutoCloseable {
     private final boolean terrainAdaptEnabled;
     /**
      * M6 移动基站载荷（FR-CT-01~06）：null 当 !config.cellTowerConfig.enabled（既有行为不变，DFX 4.5）。
-     * 由构造器创建，tickOnce 每 tick 调 cellTower.tick()，1Hz 调 sendCellTowerStatus()。
+     * 链路侧行为（配置 / 终端注册 / 1Hz 状态广播 / tick 驱动）已拆到 {@link VirtualDroneCellTowerLink}。
      */
-    private final io.aerofleet.sim.celltower.CellTowerPayload cellTower;
-    /** 基站载荷启用标志（config.cellTowerConfig.enabled 的快照）。 */
-    private final boolean celltowerEnabled;
-    /** 基站状态广播分频时间戳。 */
-    private volatile long lastCellTowerStatusMs = 0;
+    private final VirtualDroneCellTowerLink cellTowerLink;
     /**
      * M9 应急任务编排引擎（FR-01~33）：null 当 !config.orchConfig.enabled（既有行为不变，DFX 4.5）。
      * 由构造器创建，tickOnce 每 tick 调 orchEngine.tick() 驱动持续服务阶段。
@@ -332,7 +330,7 @@ public final class VirtualDrone implements AutoCloseable {
         this.uploadSessionTimeoutMs = Long.getLong(
                 "aerofleet.sim.upload-session-timeout-ms", DEFAULT_UPLOAD_SESSION_TIMEOUT_MS);
         this.config = config;
-        this.activeGcsAddr = parseActiveGcsAddr(config.gcsHost);
+        this.activeGcsAddr = VirtualDroneSupport.parseActiveGcsAddr(config.gcsHost);
         this.transport = new UdpMavlinkTransport(config.bindIp, config.port);
         this.missions = new MissionStore(config.sysid);
         this.physics = new DronePhysics(config.lat, config.lon, 0.0, config.speed);
@@ -345,6 +343,7 @@ public final class VirtualDrone implements AutoCloseable {
         // RF link geometry (E1): GCS mast at home, 1.5 m antenna. RSSI is
         // range-correct and terrain-shadowed; reported via RADIO_STATUS.
         this.radio = new RadioEnvironment(this.terrain, 0, 0, 1.5);
+        this.radioLink = new VirtualDroneRadioLink(this.radio, msg -> send(msg), this::pushStatus);
         this.groundTargets = TargetSimulator.parse(config.lat, config.lon, config.targets);
         this.truthPort = config.httpPort;
         if (config.httpPort > 0) {
@@ -486,15 +485,14 @@ public final class VirtualDrone implements AutoCloseable {
         // M6 移动基站载荷创建（FR-CT-01）：config.cellTowerConfig.enabled 时创建，否则 null（DFX 4.5 既有行为不变）
         if (config.cellTowerConfig != null && config.cellTowerConfig.enabled) {
             io.aerofleet.sim.celltower.CellTowerSimConfig ctCfg = config.cellTowerConfig;
-            this.cellTower = io.aerofleet.sim.celltower.CellTowerFactory.create(
+            io.aerofleet.sim.celltower.CellTowerPayload payload = io.aerofleet.sim.celltower.CellTowerFactory.create(
                     ctCfg.cellType, config.sysid, ctCfg.txPowerDbm, ctCfg.maxTerminals,
                     ctCfg.frequencyChannel, this.radio, this.terrain,
                     ctCfg.signalThresholdDbm, ctCfg.loadBalanceThreshold, ctCfg.heartbeatTimeoutMs);
-            this.celltowerEnabled = true;
+            this.cellTowerLink = new VirtualDroneCellTowerLink(payload, config.sysid, msg -> send(msg));
             SimLog.info("celltower enabled: sysid=" + config.sysid + " config=" + ctCfg);
         } else {
-            this.cellTower = null;
-            this.celltowerEnabled = false;
+            this.cellTowerLink = null;
         }
         // M9 应急任务编排引擎创建（FR-01）：config.orchConfig.enabled 时创建，否则 null（DFX 4.5 既有行为不变）
         if (config.orchConfig.enabled) {
@@ -785,13 +783,13 @@ public final class VirtualDrone implements AutoCloseable {
                     }
                 }
                 // M6 移动基站载荷消息分发（msgId 30036-30038，FR-CT-05 / FR-TERM-06 / FR-HO-03）
-                if (celltowerEnabled) {
+                if (cellTowerLink != null) {
                     if (msg instanceof io.aerofleet.mavlink.messages.CellTowerConfigMsg ctc) {
-                        handleCellTowerConfig(ctc, frame.getSystemId());
+                        cellTowerLink.onConfig(ctc, frame.getSystemId());
                     } else if (msg instanceof io.aerofleet.mavlink.messages.GroundTerminalRegisterMsg gtr) {
-                        handleGroundTerminalRegister(gtr);
+                        cellTowerLink.onRegister(gtr);
                     } else if (msg instanceof io.aerofleet.mavlink.messages.CellHandoverMsg chm) {
-                        handleCellHandover(chm);
+                        cellTowerLink.onHandover(chm);
                     }
                 }
                 // F6 / NTRIP：差分改正数注入（GPS_RTCM_DATA #233）。
@@ -1503,24 +1501,9 @@ public final class VirtualDrone implements AutoCloseable {
         }
 
         // M6 移动基站载荷 tick 驱动（FR-CT-01 / FR-NFR-PERF-04）：
-        // celltowerEnabled 时每个 tick 调 cellTower.tick()，更新位姿，1Hz 调 sendCellTowerStatus()。
-        // 异常 try-catch 隔离，不影响 tick 主循环（FR-NFR-REL-01）。
-        if (celltowerEnabled) {
-            try {
-                cellTower.updatePosition(
-                        (int) Math.round(physics.lat() * 1e7),
-                        (int) Math.round(physics.lon() * 1e7),
-                        (int) Math.round(physics.alt() * 1000));
-                cellTower.tick(nowMs);
-                // 1Hz 状态广播
-
-                if (nowMs - lastCellTowerStatusMs >= 1000) {
-                    lastCellTowerStatusMs = nowMs;
-                    sendCellTowerStatus();
-                }
-            } catch (Exception e) {
-                SimLog.warn("celltower tick failed: " + e.getMessage());
-            }
+        // cellTowerLink 非 null 时每 tick 调 tick()，更新位姿，1Hz 调状态广播（异常隔离在类内）。
+        if (cellTowerLink != null) {
+            cellTowerLink.tick(nowMs, physics.lat(), physics.lon(), physics.alt());
         }
 
         if (scenario.linkLost(bootSec)) {
@@ -1874,12 +1857,6 @@ public final class VirtualDrone implements AutoCloseable {
     /** AUTOPILOT_VERSION 只发一次：真机在启动/被请求时上报，周期重发没有信息增量。 */
     private boolean autopilotVersionSent;
 
-    /** 爬升率超过该值判「起飞中」，低于相反数判「降落中」（m/s）。 */
-    private static final double CLIMB_THRESHOLD_MS = 0.5;
-
-    /** 无爬升率且相对高度低于该值判「地面」（m）。 */
-    private static final double GROUND_ALT_M = 0.5;
-
     /**
      * EXTENDED_SYS_STATE（1Hz）：飞行阶段的与机型无关真值（MAV_LANDED_STATE）。
      * <p>
@@ -1897,38 +1874,13 @@ public final class VirtualDrone implements AutoCloseable {
                 null, null, null, null));
     }
 
-    /** 飞行状态 → MAV_LANDED_STATE 的纯映射（单测直接钉边界）。 */
+    /** 飞行状态 → MAV_LANDED_STATE 的纯映射（单测直接钉边界；实现见 {@link VirtualDroneSupport}）。 */
     static int landedStateFor(FlightState s, double relAlt, double climb) {
-        if (s == FlightState.CRASHED || !s.armed()) {
-            return ExtendedSysState.LANDED_ON_GROUND;
-        }
-        if (climb > CLIMB_THRESHOLD_MS) {
-            return ExtendedSysState.LANDED_TAKEOFF;
-        }
-        if (climb < -CLIMB_THRESHOLD_MS) {
-            return ExtendedSysState.LANDED_LANDING;
-        }
-        if (relAlt <= GROUND_ALT_M) {
-            return ExtendedSysState.LANDED_ON_GROUND;
-        }
-        return ExtendedSysState.LANDED_IN_AIR;
+        return VirtualDroneSupport.landedStateFor(s, relAlt, climb);
     }
 
     /** 主动心跳目标（--gcs-host 解析结果）；null=仅被动学习对端。 */
     private final java.net.InetSocketAddress activeGcsAddr;
-
-    /** 解析 --gcs-host（host:port）为主动心跳目标；空/未配置返回 null（保持被动）。 */
-    private static java.net.InetSocketAddress parseActiveGcsAddr(String gcsHost) {
-        if (gcsHost == null || gcsHost.isBlank()) {
-            return null;
-        }
-        int colon = gcsHost.lastIndexOf(':');
-        if (colon <= 0 || colon >= gcsHost.length() - 1) {
-            throw new IllegalArgumentException("--gcs-host must be host:port, got: " + gcsHost);
-        }
-        return new java.net.InetSocketAddress(
-                gcsHost.substring(0, colon), Integer.parseInt(gcsHost.substring(colon + 1)));
-    }
 
     private void sendHeartbeat() throws IOException {
         send(new Heartbeat(state.px4NavState(), MavEnums.MAV_TYPE_QUADROTOR, MavEnums.MAV_AUTOPILOT_PX4,
@@ -1963,48 +1915,16 @@ public final class VirtualDrone implements AutoCloseable {
 
     // ------------------------------------------------------------------
     // RADIO_STATUS (E1): link quality as geometry sees it
+    // （实现已拆到 VirtualDroneRadioLink；保留薄委托以维持既有调用点）
     // ------------------------------------------------------------------
 
-    /** RSSI below this for this long -> one low-link WARNING (throttled). */
-    private static final double LINK_WARN_DBM = -90.0;
-    private static final long LINK_WARN_SUSTAIN_MS = 5_000;
-    private static final long LINK_WARN_THROTTLE_MS = 60_000;
-    /** Last RSSI sample [dBm] and low-link state for the warning logic. */
-    private double lastRssiDbm = 0;
-    private long lowLinkSinceMs;
-    private long lastLinkWarnMs;
-
-    /**
-     * 1 Hz link report: the radio module's view of the downlink. rssi is
-     * SiK-style raw (2x dB), remrssi mirrors it (symmetric link at this
-     * abstraction), txbuf is free (UDP has no real buffer pressure), noise
-     * is a quiet channel. Also drives the low-link warning: sustained
-     * -90 dBm for 5 s emits one WARNING, re-armed after 60 s.
-     */
     private void sendRadioStatus() throws IOException {
-        double dbm = radio.rssiDbm(physics.north(), physics.east(), physics.alt());
-        lastRssiDbm = dbm;
-        long now = System.currentTimeMillis();
-        if (dbm < LINK_WARN_DBM) {
-            if (lowLinkSinceMs == 0) {
-                lowLinkSinceMs = now;
-            } else if (now - lowLinkSinceMs > LINK_WARN_SUSTAIN_MS
-                    && now - lastLinkWarnMs > LINK_WARN_THROTTLE_MS) {
-                lastLinkWarnMs = now;
-                SimLog.warn(String.format("link quality poor: %.0f dBm", dbm));
-                pushStatus(MavEnums.MAV_SEVERITY_WARNING,
-                        String.format("Link quality poor: %.0f dBm - check range/terrain", dbm));
-            }
-        } else {
-            lowLinkSinceMs = 0;
-        }
-        int raw = RadioEnvironment.toSikUnits(dbm);
-        send(new RadioStatus(raw, raw, 100, 20, 20, 0, 0));
+        radioLink.sendStatus(physics.north(), physics.east(), physics.alt());
     }
 
     /** Truth HTTP exposes the same RSSI for e2e assertions (debug aid). */
     public double currentRssiDbm() {
-        return lastRssiDbm;
+        return radioLink.currentRssiDbm();
     }
 
     private void sendGlobalPosition() throws IOException {
@@ -2753,12 +2673,7 @@ public final class VirtualDrone implements AutoCloseable {
      */
     static java.util.List<ThermalSource.Hotspot> hottestFirst(
             java.util.List<ThermalSource.Hotspot> hotspots, int max) {
-        if (hotspots == null || hotspots.isEmpty() || max <= 0) {
-            return java.util.List.of();
-        }
-        java.util.List<ThermalSource.Hotspot> sorted = new java.util.ArrayList<>(hotspots);
-        sorted.sort((a, b) -> Double.compare(b.tempC(), a.tempC()));
-        return sorted.subList(0, Math.min(sorted.size(), max));
+        return VirtualDroneSupport.hottestFirst(hotspots, max);
     }
 
     /**
@@ -2795,25 +2710,7 @@ public final class VirtualDrone implements AutoCloseable {
      * static 供测试断言场景确定性（同 sysid 同时刻同场景）。
      */
     static double[][] synthesizeThermalScene(int sysid, long nowMs) {
-        final int w = 32;
-        final int h = 24;
-        double[][] field = new double[h][w];
-        double phase = (nowMs % 60_000) / 60_000.0 * 2 * Math.PI;
-        double i1 = 30 + 20 * (0.5 + 0.5 * Math.sin(phase));
-        double i2 = 26 + 18 * (0.5 + 0.5 * Math.cos(phase + 1.3));
-        int x1 = 4 + (sysid * 7) % (w - 8);
-        int y1 = 3 + (sysid * 5) % (h - 6);
-        int x2 = (x1 + w / 2) % w;
-        int y2 = (y1 + h / 3) % h;
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                double v = 22.0
-                        + i1 * Math.exp(-((x - x1) * (double) (x - x1) + (y - y1) * (double) (y - y1)) / 18.0)
-                        + i2 * Math.exp(-((x - x2) * (double) (x - x2) + (y - y2) * (double) (y - y2)) / 12.0);
-                field[y][x] = v;
-            }
-        }
-        return field;
+        return VirtualDroneSupport.synthesizeThermalScene(sysid, nowMs);
     }
 
     /**
@@ -2914,44 +2811,10 @@ public final class VirtualDrone implements AutoCloseable {
                     (float) fused.primary.confidence,
                     System.currentTimeMillis(),
                     config.sysid,
-                    decisionTypeCodeOf(fused.primary.decisionType),
-                    reasonCodeOf(fused.primary.reason)));
+                    VirtualDroneSupport.decisionTypeCodeOf(fused.primary.decisionType),
+                    VirtualDroneSupport.reasonCodeOf(fused.primary.reason)));
         } catch (IOException e) {
             SimLog.warn("decision event send failed: " + e.getMessage());
-        }
-    }
-
-    /**
-     * DecisionEventMsg.decisionType 码：0=RTL, 1=避障(AVOID),
-     * 2=自适应航径(ADAPT_PATH), 3=紧急降落(EMERGENCY_LAND), 255=未知。
-     */
-    static int decisionTypeCodeOf(String decisionType) {
-        switch (decisionType) {
-            case "RTL":            return 0;
-            case "AVOID":          return 1;
-            case "ADAPT_PATH":     return 2;
-            case "EMERGENCY_LAND": return 3;
-            default:               return 255;
-        }
-    }
-
-    /**
-     * DecisionEventMsg.reason 触发原因码（协议未定义枚举，此处固定映射表，
-     * 与 ai 策略的 reason 字符串一一对应，255=未知）：
-     * 0=low battery, 1=link lost, 2=GPS degraded, 3=strong wind,
-     * 4=obstacle ahead, 5=battery optimization。
-     */
-    static int reasonCodeOf(String reason) {
-        if (reason == null) {
-            return 255;
-        }
-        switch (reason) {
-            case "low battery":          return 0;
-            case "link lost":            return 1;
-            case "GPS degraded":         return 2;
-            case "strong wind":          return 3;
-            case "battery optimization": return 5;
-            default: return reason.startsWith("obstacle") ? 4 : 255;
         }
     }
 
@@ -3069,7 +2932,7 @@ public final class VirtualDrone implements AutoCloseable {
                         (int) Math.round(first[2]),
                         (int) Math.round(windDirDeg * 100.0),
                         config.sysid,
-                        adjustmentReasonOf(reason)));
+                        VirtualDroneSupport.adjustmentReasonOf(reason)));
                 SimLog.info("AI EXECUTION: path adapted, mission tail " + oldTailSize
                         + " -> " + newTail.size() + " items (seq " + currentSeq + "+)");
                 pushStatus(MavEnums.MAV_SEVERITY_NOTICE,
@@ -3102,10 +2965,7 @@ public final class VirtualDrone implements AutoCloseable {
      * 而不是发明协议外的码值。
      */
     static int adjustmentReasonOf(String reason) {
-        if (reason != null && reason.contains("battery")) {
-            return AdjustmentReason.BATTERY.ordinal();
-        }
-        return AdjustmentReason.WIND.ordinal();
+        return VirtualDroneSupport.adjustmentReasonOf(reason);
     }
 
     /**
@@ -3337,70 +3197,7 @@ public final class VirtualDrone implements AutoCloseable {
     }
 
     // ------------------------------------------------------------------
-    // M6 移动基站载荷（FR-CT-01~06 / FR-TERM-01~07 / FR-HO-01~07）
+    // M6 移动基站载荷的链路侧逻辑已拆到 VirtualDroneCellTowerLink
+    // （见字段 cellTowerLink 与构造器；2026-12-30 拆分第一批）。
     // ------------------------------------------------------------------
-
-    /**
-     * 处理基站配置指令（FR-CT-05 制式切换）。
-     * 仅接受来自 GCS（sysid=255）的配置（FR-NFR-SEC-01）。
-     */
-    private void handleCellTowerConfig(io.aerofleet.mavlink.messages.CellTowerConfigMsg msg, int senderSysid) {
-        if (senderSysid != GCS_SYSID) {
-            SimLog.warn("celltower config rejected: unauthorized sender sysid=" + senderSysid);
-            return;
-        }
-        try {
-            cellTower.applyConfig(msg);
-        } catch (Exception e) {
-            SimLog.warn("celltower applyConfig failed: " + e.getMessage());
-        }
-    }
-
-    /**
-     * 处理终端注册请求（FR-TERM-06）。
-     */
-    private void handleGroundTerminalRegister(io.aerofleet.mavlink.messages.GroundTerminalRegisterMsg msg) {
-        try {
-            io.aerofleet.sim.celltower.TerminalType type =
-                    io.aerofleet.sim.celltower.TerminalType.fromOrdinal(msg.terminalType);
-            io.aerofleet.sim.celltower.GroundTerminal terminal =
-                    io.aerofleet.sim.celltower.GroundTerminal.fromRegister(
-                            msg.terminalId, type, msg.gpsLat, msg.gpsLon, System.currentTimeMillis());
-            io.aerofleet.sim.celltower.AccessResult result = cellTower.handleRegister(terminal);
-            SimLog.info("celltower register: terminal=" + msg.terminalId
-                    + " result=" + result.success + " code=" + result.errorCode);
-        } catch (IllegalArgumentException e) {
-            SimLog.warn("celltower register rejected: " + e.getMessage());
-        }
-    }
-
-    /**
-     * 处理漫游切换信令（FR-HO-03 目标机侧）。
-     */
-    private void handleCellHandover(io.aerofleet.mavlink.messages.CellHandoverMsg msg) {
-        // 简化处理：目标机收到后尝试注册终端
-        SimLog.info("celltower handover received: terminal=" + msg.terminalId
-                + " from=" + msg.fromSysid + " to=" + msg.toSysid);
-    }
-
-    /**
-     * 发送基站状态广播（FR-CAP-05 / FR-MSG-02）。
-     */
-    private void sendCellTowerStatus() throws IOException {
-        if (cellTower == null || cellTower.currentCoverage() == null) {
-            return;
-        }
-        io.aerofleet.sim.celltower.CoverageArea cov = cellTower.currentCoverage();
-        int utilPct = (int) Math.round(cellTower.capacityUtilization() * 100);
-        io.aerofleet.mavlink.messages.CellTowerStatusMsg status =
-                new io.aerofleet.mavlink.messages.CellTowerStatusMsg(
-                        config.sysid,
-                        cellTower.cellType().ordinalCode(),
-                        cov.centerLatE7,
-                        cov.centerLonE7,
-                        (int) cov.radiusM,
-                        cellTower.connectedTerminals(),
-                        utilPct);
-        send(status);
-    }
 }
