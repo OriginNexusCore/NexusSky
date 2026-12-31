@@ -112,6 +112,14 @@ Release v1.0.8（附件 6 个：jar / sources / javadoc / whl / tar.gz / sbom.cd
 - 本地验证：`npm audit --package-lock-only --registry=https://registry.npmjs.org --json` → high 0 / critical 0（仅 1 moderate semver），`scripts/check-npm-audit.py` 通过；注意 `npm audit` 走 npmmirror 时 audit 端点 404（需公共 registry）。
 - 无 Java / 前端测试改动。
 
+### docs(drift) — 外部审计确认的文档漂移与测绘照片假 URL 清理
+
+- 审计核对确认并修复的文档漂移：`frontend-dev-guide.md` 版本表（MapLibre GL 4.7.0→6.11.2、Vite 5.4.11→6.4.6、Three.js 由「CDN」改为本地 `/vendor/three.r128.min.js`）并同步 §8.1 加载机制/§8.6 `THREE_CDN`→`THREE_SRC`；`contributing-guide.md` 根 POM 模块数 5→7（补 `orchestration-core` / `regulator-sim` 两行）、`sdk-java` 技术栈「纯 Java 17」→「Java 11（`release 11` 字节码）」（与 `sdk-java/pom.xml` / `docs/jdk-compatibility.md` 一致）、扩展消息段 30000–30063→30000–30066；`README.md` 目录树扩展消息段同步 30000–30066；`PRODUCT-POSITIONING.md` §6.5 标题「开源 / 私有化部署」→「私有化 / 可裁剪部署」（与 LICENSE/README「专有软件、不是开源项目」口径一致）；`stage-facts.json` `as_of` 2026-11-09→2027-01-01（当日重跑 `check-positioning-facts.py` 验证）。
+- 代码诚实边界/可读性：`PhotoCaptureService` 不再返回假 URL `https://storage.mapping/photos/<id>.jpg`（`url=null`，与 `MappingResultService` 2026-10-12 外部评估整改同口径；当前没有真实影像存储/摄影测量管线）；`GeofenceInterceptService` 日志与 javadoc 的限飞区开关键名修正为真实配置键 `aerofleet.geofence.restriction.intercept-fail-closed` / `intercept-enabled`（原写 `restriction.fail-closed` / `restriction.enabled`，运维照日志改键无效）。
+- 未改（审计判断项，留待产品/架构裁决）：geofence `intercept-fail-closed` 默认 false（HTTP 限飞区数据源尚未实现、默认 MOCK；直接翻 true 会在数据不可用时全量拒发命令）；命令接口幂等键（`docs/idempotency-contract-inventory.md` 已登记缺口并钉住现状测试）；`@Scheduled` 多实例锁（`deploy/k8s/cloud-backend.yaml` replicas=1，License 配额单实例口径已在 `docs/commercialization-plan.md` 注明）；WS 单 4096 扇出队列（已有 `ConcurrentWebSocketSessionDecorator` 慢客户端断开防线与 droppedFrames 指标，属容量设计非缺陷）。
+- 核验澄清：mavlink-core 单测 545 与 README 一致（surefire 实测 + `check-test-count-docs.py` 门禁通过）；`docs/project-review-2026-12-20.md` 的「CI 44 个 check」是 12-26 当时口径（含 PR 事件检查），当前 master commit check-runs 43、PR 45（含 Trivy/CodeQL 伞形 check-run）、分支保护 required 41。
+- 无测试改动（Java / 前端用例数不变）。
+
 ## [1.0.9] — 安全复核补修（Mesh / CellTower / SatLink WS）+ 发布 SBOM 修复 + CHANGELOG 归档
 
 2026-12-30。发布基点：`7e186ac0`（2026-12-30 推送 `origin/master`）。判定口径：v1.0.8..v1.0.9 =

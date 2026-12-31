@@ -720,7 +720,7 @@ SITL（真固件软件在环）接入步骤见 [docs/sitl-integration.md](docs/s
 NexusSky/
 ├── mavlink-core/        协议栈（无依赖，可直接复用到任何 Java 项目）
 │   ├── MavlinkFrame / MavlinkParser / MavlinkCrc / MavlinkMessageInfo
-│   ├── messages/        标准 MAVLink 消息 + 扩展消息（30000–30063 段）
+│   ├── messages/        标准 MAVLink 消息 + 扩展消息（30000–30066 段）
 │   ├── enums/MavEnums  官方枚举常量
 │   └── transport/      UDP 传输
 ├── orchestration-core/  应急任务编排引擎（M9 五阶段计划器；仅依赖 JDK，与仿真/云端解耦）

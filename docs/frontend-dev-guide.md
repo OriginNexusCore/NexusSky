@@ -9,9 +9,9 @@
 | 依赖 | 版本 | 用途 |
 |---|---|---|
 | React | 18.3.1 | UI 框架 |
-| MapLibre GL | 4.7.0 | 2D 地图渲染 |
-| Three.js | r128（CDN） | 3D 场景渲染 |
-| Vite | 5.4.11 | 构建工具 + 开发服务器 |
+| MapLibre GL | 6.11.2 | 2D 地图渲染 |
+| Three.js | r128（本地 `/vendor`） | 3D 场景渲染 |
+| Vite | 6.4.6 | 构建工具 + 开发服务器 |
 
 **构建命令**：
 
@@ -370,9 +370,9 @@ const stats = useMemo(() => {
 
 ### 8.1 Three.js 集成方式
 
-Three.js 通过 CDN 动态加载，不修改 `package.json`（避免 BOM 字节序标记问题，经验来源：2026-09-16-package-json-bom-breaks-vite-build）。
+Three.js 从本地 `/vendor/three.r128.min.js` 动态加载（源自 devDependency `three@0.128.0` 的官方构建产物，见 `public/vendor/README.md`），**不依赖外部 CDN**，离线部署可用。
 
-**CDN 地址**：`https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js`
+**本地路径**：`/vendor/three.r128.min.js`（源文件在 `gcs-web/public/vendor/`）
 
 **加载机制**（`Scene3DUtils.js` 的 `loadThree()`）：
 
@@ -380,16 +380,17 @@ Three.js 通过 CDN 动态加载，不修改 `package.json`（避免 BOM 字节�
 export function loadThree() {
   return new Promise((resolve, reject) => {
     if (window.THREE) return resolve(window.THREE)
+    // 防止并发重复注入
     if (window.__threeLoading) {
       window.__threeLoading.then(resolve, reject)
       return
     }
     window.__threeLoading = new Promise((res, rej) => {
       const s = document.createElement('script')
-      s.src = THREE_CDN
+      s.src = THREE_SRC
       s.async = true
       s.onload = () => res(window.THREE)
-      s.onerror = () => rej(new Error('Three.js CDN 加载失败'))
+      s.onerror = () => rej(new Error('Three.js 加载失败（' + THREE_SRC + '）'))
       document.head.appendChild(s)
     })
     window.__threeLoading.then(resolve, reject)
@@ -483,7 +484,7 @@ m.group.traverse((obj) => {
 
 | 导出 | 类型 | 说明 |
 |---|---|---|
-| `THREE_CDN` | 常量 | Three.js CDN 地址 |
+| `THREE_SRC` | 常量 | Three.js 本地脚本路径（`/vendor/three.r128.min.js`） |
 | `REF` | 常量 | 参考点经纬度 |
 | `SCALE` | 常量 | 场景缩放比例 |
 | `M_PER_DEG_LAT` / `M_PER_DEG_LON` | 常量 | 米/度换算 |
