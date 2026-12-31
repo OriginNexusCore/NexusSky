@@ -42,7 +42,8 @@ test.describe('运行时无障碍（axe / WCAG 2.1 A+AA）', () => {
       window.sessionStorage.setItem('nexus_current_user', JSON.stringify(
         { username: 'e2e', role: 'ADMIN', tenantId: 1 }))
     })
-    await page.goto('/')
+    // 显式深链到仪表盘：不再依赖「首屏默认视图」是哪一页（默认落点已改为调度工作台）。
+    await page.goto('/?view=dashboard')
     await expect(page.getByText('Drone-9', { exact: true })).toBeVisible({ timeout: 20000 })
 
     const results = await scan(page)

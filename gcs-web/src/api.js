@@ -1706,3 +1706,58 @@ export const {
   listTenants, getTenant, createTenant, updateTenant, deleteTenant,
   listUsers, getUser, createUser, updateUser, deleteUser,
 } = api
+
+// ---- ROC 一控多机席位（E1）----
+// 面板原先裸 fetch（绕过 jsonFetch 的 auth / 超时 / 401 刷新 / 全局错误事件）。
+const ROC_BASE = '/api/v1/roc'
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
+export const roc = {
+  listSeats: () => jsonFetch(`${ROC_BASE}/seats`),
+  getSeat: (seatId) => jsonFetch(`${ROC_BASE}/seats/${seatId}`),
+  listIncidents: (seatId) => jsonFetch(`${ROC_BASE}/seats/${seatId}/incidents`),
+  createSeat: (operatorName) =>
+    jsonFetch(`${ROC_BASE}/seats`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ operatorName }),
+    }),
+  setFleet: (seatId, sysids) =>
+    jsonFetch(`${ROC_BASE}/seats/${seatId}/fleet`, {
+      method: 'PUT',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ sysids }),
+    }),
+  sendCommand: (seatId, action) =>
+    jsonFetch(`${ROC_BASE}/seats/${seatId}/commands`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ action }),
+    }),
+  reportIncident: (seatId, body) =>
+    jsonFetch(`${ROC_BASE}/seats/${seatId}/incidents`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    }),
+  dispatchIncident: (seatId, incidentId, holdSec = 30) =>
+    jsonFetch(`${ROC_BASE}/seats/${seatId}/incidents/${incidentId}/dispatch`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ holdSec }),
+    }),
+}
+
+// ---- 侦测态势（E2/E4）----
+const SENSING_BASE = '/api/v1/sensing'
+
+export const sensing = {
+  getTracks: ({ source, alertOnly } = {}) => {
+    const q = new URLSearchParams()
+    if (source) q.set('source', source)
+    if (alertOnly) q.set('alertOnly', 'true')
+    const qs = q.toString()
+    return jsonFetch(`${SENSING_BASE}/tracks${qs ? `?${qs}` : ''}`)
+  },
+  getSources: () => jsonFetch(`${SENSING_BASE}/sources`),
+}

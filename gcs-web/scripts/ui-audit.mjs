@@ -110,9 +110,16 @@ async function auditViews(views, viewport, tag) {
     await page.waitForFunction(() => document.querySelectorAll('.chip').length > 0, { timeout: 15000 }).catch(() => {})
     // 无后端不等后端轮询；有后端则在 600ms 后由 async 逻辑继续
     await page.waitForTimeout(OFFLINE ? OFFLINE_WAIT_MS : 600)
+    // 导航失败不再被吞掉（2026-12-31，§18 遗留）：旧写法 try/catch 空吞 ⇒ 该视图实际
+    // 仍停在上一视图，却按「当前视图」采集并记 ok —— 等于把上一个视图测了两遍。
+    // 现在失败记为 nav-failed 问题（非零退出），让审计结果可归因到具体视图。
+    let navError = null
     try {
-      await gotoView(view)
-    } catch { /* 导航失败会在下面按"仍在原视图"记录，不额外报错 */ }
+      const navigated = await gotoView(view)
+      if (!navigated) navError = 'gotoView 返回 false（视图不在客户构建/冻结）'
+    } catch (e) {
+      navError = (e && e.message) || 'gotoView 超时'
+    }
     await page.waitForTimeout(1100)
 
     const r = await page.evaluate(() => {
@@ -150,6 +157,7 @@ async function auditViews(views, viewport, tag) {
     })
     const overTall = tag === 'mobile' && (r.topbarH < 0 || r.topbarH > 320)
     const issues = []
+    if (navError) issues.push(`nav-failed: ${String(navError).slice(0, 80)}`)
     if (r.lightCount > 0) issues.push(`light=${r.lightCount} [${r.light.join(' | ')}]`)
     if (r.stackedCount > 0) issues.push(`stacked-chips=${r.stackedCount} [${r.stacked.join(' | ')}]`)
     if (overTall) issues.push(`topbar=${r.topbarH}px(>320)`)

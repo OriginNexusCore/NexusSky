@@ -32,7 +32,9 @@ test.describe('panel render: real data must actually show', () => {
     const callsign = drones.find((d) => d.sysid === 9)?.callsign
     expect(callsign, 'GET /api/v1/drones 应返回 sysid=9 的 callsign').toBe('Drone-9')
 
-    await page.goto('/')
+    // 机队列表（DroneList）在飞手核心视图「操控」的左栏；首屏默认已改为调度工作台，
+    // 这里显式导航到「操控」，不依赖默认视图。
+    await gotoCoreView(page, 'pilot', '操控')
     // backend summary callsign is "Drone-<sysid>"; start-backend.mjs uses 9
     await expect(page.getByText('Drone-9', { exact: true })).toBeVisible({ timeout: 20000 })
     await expect(page.getByText('1/1 在线')).toBeVisible()

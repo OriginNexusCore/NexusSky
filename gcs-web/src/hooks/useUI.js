@@ -3,6 +3,7 @@ import { isPanelAvailable } from '../api.js'
 import {
   ROLE_LABEL,
   WORKBENCH_ROLES,
+  defaultViewFor,
   firstAvailableViewFor,
   homeOf,
   isAdminView,
@@ -77,10 +78,13 @@ const ROLE_STORE_KEY = 'nexus_last_role'
 const ROLE_KEYS = new Set(WORKBENCH_ROLES.map((r) => r.key))
 
 function readView() {
+  // 首次（无本地持久化）落到「调度」角色的默认视图（workbench IA：首次默认角色是调度）。
+  // 旧默认 'control' 属飞手 → readRole('control') 会推出 pilot，与 IA 的「默认调度」矛盾。
+  const fallback = defaultViewFor('dispatch')
   try {
-    return localStorage.getItem(VIEW_STORE_KEY) || 'control'
+    return localStorage.getItem(VIEW_STORE_KEY) || fallback
   } catch {
-    return 'control'
+    return fallback
   }
 }
 

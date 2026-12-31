@@ -17,6 +17,16 @@
 
 ## [Unreleased]
 
+### fix(web) — 前端 UX 三小项收口（裸 fetch 收编 / ui-audit 导航失败不再吞 / 首次默认调度工作台）
+
+2026-12-31 收口 12-20 复核 §18 最后一个「仓库内可做」项（`docs/project-review-2026-12-20.md` §5.3/§18）：
+
+- **RocPanel / SensingPanel 裸 fetch → api.js**：新增 `api.js` 的 `roc`（listSeats/getSeat/listIncidents/createSeat/setFleet/sendCommand/reportIncident/dispatchIncident）与 `sensing`（getTracks/getSources）helper，两面板改走 `jsonFetch`（统一带 auth / 超时 / 401 刷新 / 全局错误事件）；`RocPanel` 部分失败保留已取数据语义不变（`Promise.allSettled`），错误文案保持 `席位列表加载失败（HTTP 403）` / `席位详情（HTTP 404）` / `事件列表（HTTP 500）`（前端既有 5 例用例断言）。
+- **ui-audit.mjs 不再吞 gotoView 失败**：导航抛错或返回 false 记 `nav-failed: …` 进该视图 issues（非零退出），不再静默按上一视图采集（把同一页测两遍）。
+- **useUI 首次默认落到调度工作台**：`readView()` 无持久化时回退 `defaultViewFor('dispatch')`（`fleetops`），与 `docs/workbench-ia.md`「首次默认调度」一致（旧默认 `control` 属飞手，会推出 pilot 角色）。
+- 测试：`useUI.test.js` 新增首次默认断言（`dispatch`/`fleetops`）并保留切角色用例（预置 `control` 起步）；前端 `npm run check`：64 文件 / **728** 例全绿（727→728）、`npm run build` / `npm run lint` 通过；README / ROADMAP 前端计数同步 727→728。
+- 无 Java 测试改动（Java 6920 / cloud-backend 4621 不变）。
+
 ### chore(cleanup) — 删除 7 个零引用孤儿类（约 1,100 行死代码）
 
 2026-12-30 收口 12-27 报告 P2 项 10 的孤儿类部分（调查员静态粗筛「9 个真孤儿候选，6 个集中 drone-sim/sat 与 terrain」）：
