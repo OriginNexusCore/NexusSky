@@ -51,7 +51,10 @@ public class PhotoCaptureService {
         String photoId = UUID.randomUUID().toString();
         // 模拟文件大小 3~8 MB
         long fileSize = 3_000_000 + (long) (ThreadLocalRandom.current().nextDouble() * 5_000_000);
-        String url = "https://storage.mapping/photos/" + photoId + ".jpg";
+        // 诚实边界（同 MappingResultService 2026-10-12 外部评估整改）：当前没有真实影像
+        // 存储/摄影测量管线，这里不产出能点开的假域名 URL（url=null）；接入真实影像存储后
+        // 再回填 URL，字段契约不变。
+        String url = null;
 
         CapturedPhoto photo = new CapturedPhoto(
                 photoId,

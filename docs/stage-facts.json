@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-11-09",
+  "as_of": "2027-01-01",
   "doc": "docs/PRODUCT-POSITIONING.md",
   "purpose": "「阶段事实」的机器可读单一事实源。docs/PRODUCT-POSITIONING.md 的 §1.4 与 §7.2 必须与本文件一致，由 scripts/check-positioning-facts.py 守住。改事实先改这里，再改文档。",
   "status_meaning": {

@@ -22,7 +22,7 @@ import java.util.List;
  *   <li>KEEP_IN 围栏 + 无人机在围栏外 → {@link InterceptVerdict.DenyReason#OUTSIDE_KEEP_IN_ZONE DENY}</li>
  *   <li><b>限飞区（数据源口径）+ 无人机在限飞区内 →
  *       {@link InterceptVerdict.DenyReason#IN_RESTRICTION_ZONE DENY}</b></li>
- *   <li>限飞区数据不可用 → 按 {@code aerofleet.geofence.restriction.fail-closed} 决定
+ *   <li>限飞区数据不可用 → 按 {@code aerofleet.geofence.restriction.intercept-fail-closed} 决定
  *       DENY({@link InterceptVerdict.DenyReason#NO_RESTRICTION_DATA}) 或
  *       ALLOW + {@link InterceptVerdict#isRestrictionDataUnavailable()} 标记</li>
  *   <li>无命中 → {@link InterceptVerdict.Verdict#ALLOW ALLOW}</li>
@@ -138,7 +138,7 @@ public class GeofenceInterceptService implements InterceptChain {
      */
     private InterceptVerdict checkRestrictionZones(int sysid, String command, double lat, double lon) {
         if (!restrictionEnabled) {
-            log.debug("Intercept: 限飞区拦截已关闭（aerofleet.geofence.restriction.enabled=false）");
+            log.debug("Intercept: 限飞区拦截已关闭（aerofleet.geofence.restriction.intercept-enabled=false）");
             return null;
         }
 
@@ -155,7 +155,7 @@ public class GeofenceInterceptService implements InterceptChain {
             }
             log.warn("Intercept ALLOW（**未检查限飞区**）：sysid={} command={}"
                     + " 限飞区数据不可用（数据源未接/加载失败），当前为 fail-open；"
-                    + "若要 fail-closed 请设 aerofleet.geofence.restriction.fail-closed=true", sysid, command);
+                    + "若要 fail-closed 请设 aerofleet.geofence.restriction.intercept-fail-closed=true", sysid, command);
             return InterceptVerdict.allowWithoutRestrictionData();
         }
 
