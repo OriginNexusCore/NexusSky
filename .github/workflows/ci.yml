@@ -787,8 +787,8 @@ jobs:
       # 要审的（浅色控件残留 / JS 错误 / 顶栏高度）在无数据时同样成立，
       # 且空状态本身就在被审面内。
       # 浏览器用 ubuntu-latest 预装的系统 Chrome（channel:'chrome'，
-      # 不下载 Playwright 浏览器）；视图取覆盖四类布局的子集（全 45 约 6 分钟，
-      # job 预算不值），移动端 4 视图同跑。
+      # 不下载 Playwright 浏览器）；**全量可审计视图**（ALL_VIEW_KEYS 46 − 冻结 10 = 36，
+      # 不设 UI_AUDIT_VIEWS 即全量；2026-12-30 前只跑 8 视图子集），移动端 4 视图同跑。
       - name: Serve preview + audit
         run: |
           npm run preview -- --host 127.0.0.1 --port 4173 --strictPort &
@@ -797,7 +797,7 @@ jobs:
             curl -sf http://127.0.0.1:4173/ > /dev/null && break
             sleep 1
           done
-          UI_BASE=http://127.0.0.1:4173 UI_AUDIT_OFFLINE=1             UI_AUDIT_VIEWS=control,dashboard,dock,sensing,roc,opsreport,defect,fleetops             node scripts/ui-audit.mjs
+          UI_BASE=http://127.0.0.1:4173 UI_AUDIT_OFFLINE=1 node scripts/ui-audit.mjs
           RC=$?
           kill $PREVIEW_PID 2>/dev/null || true
           exit $RC
