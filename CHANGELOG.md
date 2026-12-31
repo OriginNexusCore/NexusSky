@@ -94,6 +94,14 @@ Release v1.0.8（附件 6 个：jar / sources / javadoc / whl / tar.gz / sbom.cd
 - 预估耗时：OFFLINE 模式每视图 ~3.7s（2500ms 等待 + 1100ms 渲染 + 导航）≈ +2 分钟；job timeout 15 min 不变，以 PR CI 的 UI Audit job 实测为准。
 - 无测试改动（Java / 前端计数不变）。
 
+### fix(deps) — js-yaml 4.3.2→4.3.3（CVE-2026-162278 / GHSA-2xrw-5p2q-h55j，Security Scan 新公告）
+
+- 2026-12-30T21:02Z 新发布的 high advisory：js-yaml 3.x/4.x 在复杂（序列）mapping key 里对同一 alias 扁平 fan-out 做 key 归一化时 CPU/内存二次方放大（~1 MB 输入可触发 V8 不可捕获 OOM 杀进程，影响 4.0.0–4.3.2）；4.x 首个修复版 **4.3.3**。
+- 修复（由他线 PR #501 → `f11c40bd` 先合入，本 PR 保留记录）：`gcs-web/package-lock.json` 的 `node_modules/js-yaml`（eslint / @eslint/eslintrc 传递 dev 依赖）`4.3.2 → 4.3.3`、`resolved` 改 `registry.npmjs.org`、tarball sha512 `…IFwq8…`；`gcs-web/package.json` 增 `overrides: {"js-yaml": "4.3.3"}` 钉死传递版本。
+- 排障留档（EINTEGRITY）：手写 lock 的 `integrity` 曾把 `…IFwq8…` 的小写 `w` 抄成大写 `W` → CI `npm install` 报 `EINTEGRITY`（npm 日志里 wanted/got 两串肉眼看似相同，逐字符比对才见第 33 位大小写不同）；结论：**lock 哈希必须由 tarball 计算写入，不要从终端输出手抄**（`openssl dgst -sha512 -binary <tgz> | openssl base64 -A`）。
+- 本地验证：`npm audit --package-lock-only --registry=https://registry.npmjs.org --json` → high 0 / critical 0（仅 1 moderate semver），`scripts/check-npm-audit.py` 通过；注意 `npm audit` 走 npmmirror 时 audit 端点 404（需公共 registry）。
+- 无 Java / 前端测试改动。
+
 ## [1.0.9] — 安全复核补修（Mesh / CellTower / SatLink WS）+ 发布 SBOM 修复 + CHANGELOG 归档
 
 2026-12-30。发布基点：`7e186ac0`（2026-12-30 推送 `origin/master`）。判定口径：v1.0.8..v1.0.9 =
