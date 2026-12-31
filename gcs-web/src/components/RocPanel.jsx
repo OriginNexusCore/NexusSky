@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { getAuthToken } from '../api.js'
+import { roc } from '../api.js'
 import { battColorVar, fmtBattery } from '../utils/battery'
 
 const POLL_MS = 3000
@@ -20,34 +20,25 @@ export default function RocPanel() {
   const [incForm, setIncForm] = useState({ lat: '22.5910', lon: '113.9340', priority: 'P1', description: '' })
   const seatRef = useRef(seatId)
 
-  const auth = useCallback(() => {
-    const token = getAuthToken()
-    return token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' }
-  }, [])
-
   const load = useCallback(async () => {
     try {
-      const list = await fetch('/api/v1/roc/seats', { headers: auth() })
-      // 三个请求都必须有失败分支（2026-10-25）：原先只有 `if (res.ok)` 没有 else，
-      // 4xx 被静默吞掉、末尾的 setError(null) 反而把错误清成"一切正常"，
-      // 于是席位不存在时面板显示空白列表而不是"这个席位没了"。
-      if (!list.ok) {
-        setError(`席位列表加载失败（HTTP ${list.status}）`)
-        return
-      }
-      setSeats(await list.json())
+      const list = await roc.listSeats()
+      // 三个请求都必须有失败分支（2026-10-25）：错误不能被静默吞掉、
+      // 也不能被末尾的 setError(null) 清成"一切正常"。
+      // 请求统一走 api.js 的 jsonFetch（自动带 auth / 超时 / 401 刷新 / 全局错误事件）。
+      setSeats(list)
       // 席位 ID 从 1 起分配（RocSeatService.idSeq = AtomicLong(1)），0 永远不是合法席位。
       // 只判 != null 会让 0 通过（Number('') === 0）⇒ 去拉 /seats/0。
       if (seatRef.current != null && seatRef.current > 0) {
-        const [v, i] = await Promise.all([
-          fetch(`/api/v1/roc/seats/${seatRef.current}`, { headers: auth() }),
-          fetch(`/api/v1/roc/seats/${seatRef.current}/incidents`, { headers: auth() }),
+        const [v, i] = await Promise.allSettled([
+          roc.getSeat(seatRef.current),
+          roc.listIncidents(seatRef.current),
         ])
         const failed = []
-        if (v.ok) setSeatView(await v.json())
-        else failed.push(`席位详情（HTTP ${v.status}）`)
-        if (i.ok) setIncidents(await i.json())
-        else failed.push(`事件列表（HTTP ${i.status}）`)
+        if (v.status === 'fulfilled') setSeatView(v.value)
+        else failed.push(`席位详情（${v.reason?.message || '加载失败'}）`)
+        if (i.status === 'fulfilled') setIncidents(i.value)
+        else failed.push(`事件列表（${i.reason?.message || '加载失败'}）`)
         if (failed.length) {
           // 部分成功时**保留已取到的数据**，只把失败的那几项报出来 ——
           // 整块清空会让操作员以为后端挂了，而实际只是某一路 4xx。
@@ -57,9 +48,9 @@ export default function RocPanel() {
       }
       setError(null)
     } catch (e) {
-      setError(e.message || '加载失败')
+      setError(`席位列表加载失败（${e.message || '加载失败'}）`)
     }
-  }, [auth])
+  }, [])
 
   useEffect(() => {
     seatRef.current = seatId
@@ -68,20 +59,15 @@ export default function RocPanel() {
     return () => clearInterval(t)
   }, [seatId, load])
 
-  const call = async (method, url, body) => {
+  const run = async (fn) => {
     setBusy(true)
     try {
-      const res = await fetch(url, { method, headers: auth(), body: body ? JSON.stringify(body) : undefined })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setError(`${url} → ${res.status}: ${data.result || ''}`)
-        return null
-      }
+      const data = await fn()
       setError(null)
       await load()
       return data
     } catch (e) {
-      setError(e.message)
+      setError(e.message || '操作失败')
       return null
     } finally {
       setBusy(false)
@@ -89,25 +75,25 @@ export default function RocPanel() {
   }
 
   const createSeat = async () => {
-    const r = await call('POST', '/api/v1/roc/seats', { operatorName: newOp })
+    const r = await run(() => roc.createSeat(newOp))
     if (r) setSeatId(r.seatId)
   }
 
   const bindFleet = () => {
     const sysids = fleetInput.split(/[,\s]+/).filter(Boolean).map(Number).filter((n) => !Number.isNaN(n))
     if (sysids.length === 0) { setError('机队输入无效'); return }
-    call('PUT', `/api/v1/roc/seats/${seatId}/fleet`, { sysids })
+    run(() => roc.setFleet(seatId, sysids))
   }
 
-  const batch = (action) => call('POST', `/api/v1/roc/seats/${seatId}/commands`, { action })
+  const batch = (action) => run(() => roc.sendCommand(seatId, action))
 
   const reportIncident = () =>
-    call('POST', `/api/v1/roc/seats/${seatId}/incidents`, {
+    run(() => roc.reportIncident(seatId, {
       lat: Number(incForm.lat), lon: Number(incForm.lon),
       priority: incForm.priority, description: incForm.description,
-    })
+    }))
 
-  const dispatch = (id) => call('POST', `/api/v1/roc/seats/${seatId}/incidents/${id}/dispatch`, { holdSec: 30 })
+  const dispatch = (id) => run(() => roc.dispatchIncident(seatId, id, 30))
 
   // 电量判级走 utils/battery（这里曾有第三套阈值：>=50 绿 / >=25 黄 / 否则红，
   // 与 utils 的 20/40、以及 TrackingPanel 曾经的 15/30 并存——同一架机三个面板三种颜色）

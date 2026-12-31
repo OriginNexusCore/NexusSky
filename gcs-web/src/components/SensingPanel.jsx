@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { getAuthToken } from '../api.js'
+import { sensing } from '../api.js'
 
 const POLL_MS = 3000
 
@@ -22,18 +22,15 @@ export default function SensingPanel() {
 
   const load = useCallback(async () => {
     try {
-      const token = getAuthToken()
-      const auth = token ? { Authorization: `Bearer ${token}` } : {}
-      const q = new URLSearchParams()
-      if (filter) q.set('source', filter)
-      if (alertOnly) q.set('alertOnly', 'true')
-      const [t, s] = await Promise.all([
-        fetch(`/api/v1/sensing/tracks?${q}`, { headers: auth }),
-        fetch('/api/v1/sensing/sources', { headers: auth }),
+      // 请求统一走 api.js 的 jsonFetch（自动带 auth / 超时 / 401 刷新 / 全局错误事件）。
+      // 航迹失败要报错；来源列表失败是次要信息，保留原语义（不因它阻塞航迹）。
+      const [tRes, sRes] = await Promise.allSettled([
+        sensing.getTracks({ source: filter, alertOnly }),
+        sensing.getSources(),
       ])
-      if (!t.ok) throw new Error(`HTTP ${t.status}`)
-      setData(await t.json())
-      if (s.ok) setSources(await s.json())
+      if (tRes.status === 'rejected') throw tRes.reason
+      setData(tRes.value)
+      if (sRes.status === 'fulfilled') setSources(sRes.value)
       setError(null)
     } catch (e) {
       setError(e.message || '侦测态势加载失败')

@@ -16,7 +16,14 @@ describe('useUI：角色工作台状态', () => {
     first.unmount()
   })
 
+  it('首次（无持久化）默认落到调度工作台（fleetops），与 workbench IA 一致', () => {
+    const { result } = renderHook(() => useUI())
+    expect(result.current.role).toBe('dispatch')
+    expect(result.current.view).toBe('fleetops')
+  })
+
   it('切角色后当前页不属于新角色则落到默认页，并持久化角色', () => {
+    localStorage.setItem('nexus_last_view', 'control')
     const { result } = renderHook(() => useUI())
     expect(result.current.role).toBe('pilot')
 
