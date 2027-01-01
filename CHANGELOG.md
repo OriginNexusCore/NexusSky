@@ -158,6 +158,11 @@ Release v1.0.8（附件 6 个：jar / sources / javadoc / whl / tar.gz / sbom.cd
   - 测试：`adminOnlyViews403.test.jsx` 的 RID 三条从 `fetch` 桩改为 `api.getRidStatus` mock（403/500/200）；`routeTemplatePanel.test.jsx` 的 api mock 补 `api` 方法转发 fetch（Authorization/Content-Type 断言不变）。
 - 无测试计数改动（Java 6920 / cloud-backend 4621 / 前端 728 不变）。
 
+### docs(sitl) — 扩展消息段口径 30000–30063/51 条 → 30000–30066/54 条
+
+- `docs/sitl-integration.md` 11 处（含目录锚点 `#7-nexussky-扩展消息30000-30066`）与 README / contributing-guide / integration-guide / competitive-analysis 的现行口径对齐（2026-12 新增 30064–30066 三条消息后遗留的过期数字）。
+- 无测试改动（Java / 前端计数不变）。
+
 ## [1.0.9] — 安全复核补修（Mesh / CellTower / SatLink WS）+ 发布 SBOM 修复 + CHANGELOG 归档
 
 2026-12-30。发布基点：`7e186ac0`（2026-12-30 推送 `origin/master`）。判定口径：v1.0.8..v1.0.9 =
