@@ -11,13 +11,16 @@
 #
 # 语义口径以**固定版本 v0.70.0 的源码**为准（trivy.dev 的字段说明与实际解析可能不同步；
 # 本仓跑的是 trivy-action@v0.36.0 内置的 trivy v0.70.0）。
+# 2027-01-02 到期前复核：11 条在 OSS 支持线（Boot 3.5 / Framework 6.2 / Security 6.5 /
+# Reactor 3.7）仍无修复版（gh api advisories 逐条核对 + Maven Central 各线最新版核对），
+# 统一续期 expired_at 至 2027-04-30；逐条复核证据见各条 statement 末段。
 vulnerabilities:
   - id: CVE-2026-47884
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       GHSA-pc63-qcmh-9cmg（CRITICAL，由 spring-boot-dependencies 3.5.16 管理的
       org.springframework:spring-webmvc:6.2.19 落入 ">= 6.2.0, <= 6.2.19"）。
@@ -30,13 +33,17 @@ vulnerabilities:
       ContentNegotiating），360 个 handler 映射中 /** 模式 0 个。
       撤销条件（任一成立即删除本条）：① spring-webmvc 升到 6.2.x 修复版或 7.x；
       ② 仓内引入任何 XSLT 视图解析或 /** 视图映射；③ 到期。
+      2027-01-02 到期前复核续期：gh api advisories/GHSA-pc63-qcmh-9cmg 复核（updated_at 2026-10-05），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.9）；
+      Maven Central 实测当前线最新版为 6.2.19（spring-webmvc 6.2 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-47890
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       GHSA-j9f9-w8pj-32f8（CRITICAL，CVSS 9.8，同一 spring-boot-dependencies 3.5.16
       管理的 org.springframework:spring-webmvc:6.2.19 落入 ">= 6.2.0, <= 6.2.19"）。
@@ -60,13 +67,17 @@ vulnerabilities:
       诚实边界：这是**本仓基于代码得出的可达性判断**，非厂商公告结论。
       撤销条件（任一成立即删除本条）：① spring-webmvc 升到 6.2.20+ 或 7.0.9+；
       ② 仓内引入任何裸 @Controller 或把视图对象送进 SSE 流；③ 到期。
+      2027-01-02 到期前复核续期：gh api advisories/GHSA-j9f9-w8pj-32f8 复核（updated_at 2026-10-07），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.9（6.2.20 仅 Enterprise Support））；
+      Maven Central 实测当前线最新版为 6.2.19（spring-webmvc 6.2 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-59281
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       Spring Framework 反射 XSS（MEDIUM）：spring-boot-dependencies 3.5.16 管理的
       org.springframework:spring-web:6.2.19 落入 ">= 6.2.0, <= 6.2.19"。上游 6.x 线同样
@@ -84,13 +95,17 @@ vulnerabilities:
       诚实边界：这是**本仓基于代码得出的可达性判断**，非厂商公告结论。
       撤销条件（任一成立即删除本条）：① spring-web/spring-webmvc 升到 6.2.x 修复版或 7.0.9+；
       ② 仓内引入服务端模板引擎，或任何把 Errors 字段错误渲染成 HTML 的视图路径；③ 到期。
+      2027-01-02 到期前复核续期（补登 GHSA 号）：gh api advisories/GHSA-549f-4rpc-3rw9 复核（updated_at 2026-12-03），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.9）；
+      Maven Central 实测当前线最新版为 6.2.19（spring-web 6.2 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-47889
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       Spring Framework "Missing SameSite"（HIGH，CVE-2026-47889）：spring-boot-dependencies
       3.5.16 管理的 org.springframework:spring-web:6.2.19 落入受影响区间 6.2.0–6.2.19；
@@ -101,13 +116,17 @@ vulnerabilities:
       零命中，不存在 WebFlux 与 Jetty 12 运行时，故该 Cookie 序列化路径不可达。
       撤销条件（任一成立即删除本条）：① spring-web 升到 6.2.x 修复版或 7.0.9+；
       ② 仓内引入 spring-boot-starter-webflux 或 Jetty 12 适配器；③ 到期。
+      2027-01-02 到期前复核续期（补登 GHSA 号）：gh api advisories/GHSA-53cv-4frm-9p27 复核（updated_at 2026-12-22），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.9）；
+      Maven Central 实测当前线最新版为 6.2.19（spring-web 6.2 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-59414
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       Spring Boot 授权绕过（CRITICAL，CVE-2026-59414）：org.springframework.boot:spring-boot-autoconfigure
       与 org.springframework.boot:spring-boot-actuator-autoconfigure（均 3.5.16 传递依赖）受影响。
@@ -120,6 +139,10 @@ vulnerabilities:
       EndpointRequest/PathRequest 工厂，故该 CVE 的触发面不成立。
       撤销条件（任一成立即删除本条）：① spring-boot-autoconfigure 出现可用修复版并升级；
       ② 仓内引入 EndpointRequest/PathRequest；③ 到期。
+      2027-01-02 到期前复核续期（补登 GHSA 号）：gh api advisories/GHSA-qrf8-rpgm-gx6r 复核（updated_at 2026-12-22），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 4.0.10 / 4.1.3（spring-boot-security））；
+      Maven Central 实测当前线最新版为 3.5.16（spring-boot 3.5 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
 
   - id: CVE-2026-59313
@@ -127,7 +150,7 @@ vulnerabilities:
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       GHSA-cqhh-73qg-8434（CRITICAL，CVE-2026-59313，Spring MVC functional Server-Sent Events
       stream corruption）：spring-boot-dependencies 3.5.16 管理的
@@ -142,6 +165,10 @@ vulnerabilities:
       SSE 写出路径，故该流损坏路径不可达。
       撤销条件（任一成立即删除本条）：① spring-webmvc 出现 6.2.x 修复版并升级或升到 7.0.9+；
       ② 仓内引入 RouterFunction / ServerResponse 函数式 SSE 端点；③ 到期。
+      2027-01-02 到期前复核续期：gh api advisories/GHSA-cqhh-73qg-8434 复核（updated_at 2026-12-23），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.9）；
+      Maven Central 实测当前线最新版为 6.2.19（spring-webmvc 6.2 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-59282
     owner: security-line
@@ -149,7 +176,7 @@ vulnerabilities:
       - pom.xml
       - cloud-backend/pom.xml
       - mavlink-core/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       GHSA-96vf-qc2m-7q49（HIGH，CVE-2026-59282，Spring Framework denial of service via
       unbounded list growth in data binding，CWE-400）：spring-beans:6.2.19（含 mavlink-core
@@ -165,13 +192,17 @@ vulnerabilities:
       绑定，故 DataBinder 属性路径触发面不成立。
       撤销条件（任一成立即删除本条）：① spring-beans 出现 6.2.x 修复版并升级或升到 7.0.9+；
       ② 仓内引入 @ModelAttribute / WebDataBinder 或复杂类型 @RequestParam 属性路径绑定；③ 到期。
+      2027-01-02 到期前复核续期：gh api advisories/GHSA-96vf-qc2m-7q49 复核（updated_at 2026-12-23），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.9）；
+      Maven Central 实测当前线最新版为 6.2.19（spring-framework 6.2 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-59276
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       GHSA-vj7f-9q44-g5xv（MEDIUM，CVE-2026-59276，Spring Security uses non-constant-time
       comparisons for security-sensitive values）：spring-security-core 与 spring-security-web
@@ -187,13 +218,17 @@ vulnerabilities:
       时序侧信道风险登记，需 Security 7.x 大版本升级或上游回补 6.5 补丁才能根治。
       撤销条件（任一成立即删除本条）：① spring-security 出现 6.5.x 修复版并升级或升到 7.0.7/7.1.1+；
       ② 到期。
+      2027-01-02 到期前复核续期：gh api advisories/GHSA-vj7f-9q44-g5xv 复核（updated_at 2026-12-23），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.7 / 7.1.1）；
+      Maven Central 实测当前线最新版为 6.5.11（spring-security 6.5 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-59273
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       GHSA-jvvm-h938-83p5（MEDIUM，CVE-2026-59273，Spring Security ELRequestMatcher permits
       code execution through unrestricted SpEL evaluation）：spring-security-web:6.5.11 落入
@@ -207,13 +242,17 @@ vulnerabilities:
       PathPatternRequestMatcher），不存在 ELRequestMatcher 实例或该类型 bean 属性绑定，触发面不成立。
       撤销条件（任一成立即删除本条）：① spring-security-web 出现 6.5.x 修复版并升级或升到 7.0.9/7.1.3+；
       ② 仓内引入 ELRequestMatcher；③ 到期。
+      2027-01-02 到期前复核续期：gh api advisories/GHSA-jvvm-h938-83p5 复核（updated_at 2026-12-23），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 7.0.9 / 7.1.3）；
+      Maven Central 实测当前线最新版为 6.5.11（spring-security-web 6.5 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-47863
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       CVE-2026-47863（MEDIUM，Reactor Core Flux.bufferTimeout fair-backpressure race can
       permanently hang pipelines）：spring-boot-dependencies 3.5.16 管理的
@@ -225,13 +264,17 @@ vulnerabilities:
       业务代码中调用该算子），该算子路径不可达。
       撤销条件（任一成立即删除本条）：① reactor-core 出现 3.7.x 修复版并升级或升到 3.8.7+；
       ② 仓内生产代码引入 Flux.bufferTimeout 调用；③ 到期。
+      2027-01-02 到期前复核续期（补登 GHSA 号）：gh api advisories/GHSA-5jp2-w3vg-5w3x 复核（updated_at 2026-12-23），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 3.8.7）；
+      Maven Central 实测当前线最新版为 3.7.19（reactor-core 3.7 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
 
   - id: CVE-2026-47857
     owner: security-line
     paths:
       - pom.xml
       - cloud-backend/pom.xml
-    expired_at: "2027-01-31T00:00:00Z"
+    expired_at: "2027-04-30T00:00:00Z"
     statement: >-
       CVE-2026-47857（MEDIUM，Reactor Core Flux.windowTimeout fair-backpressure index wraparound
       can permanently hang streams）：io.projectreactor:reactor-core:3.7.19 落入 3.5.0–3.7.19。
@@ -241,3 +284,7 @@ vulnerabilities:
       **0 命中**（与 CVE-2026-47863 同理，reactor-core 为传递依赖，业务代码未调用该算子），路径不可达。
       撤销条件（任一成立即删除本条）：① reactor-core 出现 3.7.x 修复版并升级或升到 3.8.7+；
       ② 仓内生产代码引入 Flux.windowTimeout 调用；③ 到期。
+      2027-01-02 到期前复核续期（补登 GHSA 号）：gh api advisories/GHSA-p9xf-3946-vr35 复核（updated_at 2026-12-23），
+      当前 OSS 支持线仍无修复版（该区间 first_patched_version=null；修复版仅 3.8.7）；
+      Maven Central 实测当前线最新版为 3.7.19（reactor-core 3.7 线）；expired_at 2027-01-31 → 2027-04-30，
+      可达性证据与撤销条件同前。
