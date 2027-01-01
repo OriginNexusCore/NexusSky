@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { getAuthToken } from '../api.js'
+import { api } from '../api.js'
 
 const TYPES = [
   { key: 'tower', label: '电力杆塔', fields: 'towers' },
@@ -62,27 +62,21 @@ export default function RouteTemplatePanel({ drone }) {
   }
 
   const generate = async () => {
-    setBusy(true)
+    let body
     try {
-      const body = buildBody()
-      const token = getAuthToken()
-      const res = await fetch('/api/v1/route-templates/generate', {
-        method: 'POST',
-        headers: token
-          ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-          : { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setError(`生成失败（${res.status}）：${data.result || ''}`)
-        setResult(null)
-      } else {
-        setResult(data)
-        setError(null)
-      }
+      body = buildBody()
     } catch (e) {
       setError(e.message)
+      return
+    }
+    setBusy(true)
+    try {
+      const data = await api.generateRouteTemplate(body)
+      setResult(data)
+      setError(null)
+    } catch (e) {
+      setError(e.status ? `生成失败（${e.status}）：${e.message}` : e.message)
+      setResult(null)
     } finally {
       setBusy(false)
     }
@@ -92,29 +86,18 @@ export default function RouteTemplatePanel({ drone }) {
     if (!result || !drone) return
     setBusy(true)
     try {
-      const token = getAuthToken()
-      const res = await fetch(`/api/v1/drones/${drone.sysid}/mission`, {
-        method: 'POST',
-        headers: token
-          ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-          : { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: result.waypoints }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setError(`任务下发失败（${res.status}）：${data.result || ''}`)
-      } else {
-        const st = await fetch(`/api/v1/drones/${drone.sysid}/commands`, {
-          method: 'POST',
-          headers: token
-            ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-            : { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'start_mission' }),
-        })
-        setError(st.ok ? null : `任务已上传但启动失败（${st.status}）——先 ARM`)
+      try {
+        await api.uploadMission(drone.sysid, result.waypoints)
+      } catch (e) {
+        setError(e.status ? `任务下发失败（${e.status}）：${e.message}` : e.message)
+        return
       }
-    } catch (e) {
-      setError(e.message)
+      try {
+        await api.sendCommand(drone.sysid, 'start_mission')
+        setError(null)
+      } catch (e) {
+        setError(`任务已上传但启动失败（${e.status ?? ''}）——先 ARM`)
+      }
     } finally {
       setBusy(false)
     }

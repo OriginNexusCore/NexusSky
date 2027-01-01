@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { getAuthToken } from '../api.js'
+import { api } from '../api.js'
 
 const GROUPS = [
   { key: 'day', label: '按日' },
@@ -19,15 +19,17 @@ export default function OpsReportPanel() {
 
   const load = useCallback(async () => {
     try {
-      const token = getAuthToken()
       const to = new Date()
       const from = new Date(to.getTime() - days * 86_400_000)
-      const res = await fetch(
-        `/api/v1/operations/report?from=${from.toISOString()}&to=${to.toISOString()}&groupBy=${groupBy}`,
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} },
-      )
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      setReport(await res.json())
+      const data = await api.getOperationsReport({
+        from: from.toISOString(),
+        to: to.toISOString(),
+        groupBy,
+      })
+      if (!data || typeof data !== 'object' || !data.summary) {
+        throw new Error('报表响应格式异常')
+      }
+      setReport(data)
       setError(null)
     } catch (e) {
       setError(e.message || '报表加载失败')
