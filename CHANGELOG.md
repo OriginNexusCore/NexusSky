@@ -17,6 +17,25 @@
 
 ## [Unreleased]
 
+### chore(security) — trivy 豁免 11 条到期前复核：OSS 支持线仍无修复版，统一续期至 2027-04-30
+
+2027-01-02 到期前复核（issue #483，`.trivyignore.yaml` 11 条豁免原 `expired_at: 2027-01-31`）：
+
+- **逐条复核结论**：`gh api advisories/<GHSA>` 实测全部 11 条在当前 OSS 支持线仍无修复版
+  （对应区间 `first_patched_version=null`），修复版都在大版本线：Spring Framework 7.0.9
+  （Maven Central 实测 6.2 线最新仍为 6.2.19）、Spring Boot 4.0.10 / 4.1.3
+  （3.5 线最新仍为 3.5.16）、Spring Security 7.0.7+ / 7.1.1+（6.5 线最新仍为 6.5.11）、
+  Reactor 3.8.7（3.7 线最新仍为 3.7.19）。本批无可升级修复版，故不删豁免、不改依赖。
+- **续期**：11 条 `expired_at` 统一 `2027-01-31T00:00:00Z` → `2027-04-30T00:00:00Z`；
+  每条 `statement` 追加 2027-01-02 复核记录（GHSA 号、advisory `updated_at`、修复版、
+  当前线最新版），并为 5 条缺 GHSA 号的条目补登：CVE-2026-59281（GHSA-549f-4rpc-3rw9）、
+  CVE-2026-47889（GHSA-53cv-4frm-9p27）、CVE-2026-59414（GHSA-qrf8-rpgm-gx6r）、
+  CVE-2026-47863（GHSA-5jp2-w3vg-5w3x）、CVE-2026-47857（GHSA-p9xf-3946-vr35）。
+- **未改**：`paths` / `owner` / 可达性证据与撤销条件保持原样；无代码与测试改动（Java 6920、
+  cloud-backend 4621、前端 728 不变）。
+- **文档同步**：`docs/project-review-2026-12-20.md` §18 移除「前端 UX 小项」未闭合行
+  （#502 已收口）并同步 §7 的陈旧句子。
+
 ### fix(web) — 前端 UX 三小项收口（裸 fetch 收编 / ui-audit 导航失败不再吞 / 首次默认调度工作台）
 
 2026-12-31 收口 12-20 复核 §18 最后一个「仓库内可做」项（`docs/project-review-2026-12-20.md` §5.3/§18）：
