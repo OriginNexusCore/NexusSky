@@ -13,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,10 @@ import java.util.Map;
  * {"type":"celltower-topology","version":N,"events":[...],"snapshot":{...}}
  * </pre>
  * 事件类型：TOWER_ONLINE / TOWER_OFFLINE / COVERAGE_CHANGED / TERMINAL_JOINED / TERMINAL_LEFT / HANDOVER。
+ * <p>
+ * 2027-01-02（复核 Low 项）：租户域若没有任何可见事件，渲染器返回 {@code null} 不发帧；
+ * 租户域帧里的 {@code version} 改为域内版本号（仅本域可见内容变化才递增），
+ * 全局域仍用 {@link CellTowerTopologyService#currentVersion()}。
  */
 @Component
 public class CellTowerPusher {
@@ -46,6 +51,8 @@ public class CellTowerPusher {
     private static final long DEBOUNCE_MS = 1000;
     /** debounce 窗口：事件 key → 最近一次时间戳，窗口外 key 由 prune 丢弃。 */
     private final DebounceWindow debounce = new DebounceWindow(DEBOUNCE_MS);
+    /** 租户域版本号追踪（全局版本侧信道收口；全局域不用）。 */
+    private final ScopedVersion scopedVersion = new ScopedVersion();
 
     @Autowired
     public CellTowerPusher(TelemetryWebSocketHandler handler,
@@ -100,18 +107,38 @@ public class CellTowerPusher {
     /** 渲染某租户域（null=全局域）可见的整帧 JSON；序列化失败返回 null（不阻塞其它域）。 */
     private String renderFrame(Integer scope, List<CellTowerTopologyService.CellTowerEvent> events) {
         try {
-            return mapper.writeValueAsString(buildFrame(scope, events));
+            Map<String, Object> body = buildFrame(scope, events);
+            if (body == null) {
+                return null;
+            }
+            long version;
+            if (scope == null) {
+                version = topologyService.currentVersion();
+            } else {
+                // 租户域版本只由本域可见内容决定，不能复用全局计数器（否则泄露他租户活动节奏）
+                version = scopedVersion.versionFor(scope,
+                        ScopedVersion.fingerprint(mapper.writeValueAsString(body)));
+            }
+            Map<String, Object> frame = new LinkedHashMap<>();
+            frame.put("type", body.get("type"));
+            frame.put("version", version);
+            for (Map.Entry<String, Object> entry : body.entrySet()) {
+                if (!"type".equals(entry.getKey())) {
+                    frame.put(entry.getKey(), entry.getValue());
+                }
+            }
+            return mapper.writeValueAsString(frame);
         } catch (Exception e) {
             log.warn("celltower topology frame serialize failed (scope={}): {}", scope, e.getMessage());
             return null;
         }
     }
 
-    /** 构建某租户域可见的推送帧（口径-6：基站 / 终端计数 / 事件均按域可见性过滤）。 */
+    /**
+     * 构建某租户域可见的推送帧主体（口径-6：基站 / 终端计数 / 事件均按域可见性过滤）。
+     * <p>租户域没有任何可见事件时返回 {@code null}（不发空帧）；全局域照常返回。</p>
+     */
     Map<String, Object> buildFrame(Integer scope, List<CellTowerTopologyService.CellTowerEvent> events) {
-        Map<String, Object> frame = new LinkedHashMap<>();
-        frame.put("type", "celltower-topology");
-        frame.put("version", topologyService.currentVersion());
         List<Map<String, Object>> eventList = new ArrayList<>();
         for (CellTowerTopologyService.CellTowerEvent e : events) {
             // 事件两端都可见才出现（任一端不可见即整条隐藏）
@@ -125,14 +152,25 @@ public class CellTowerPusher {
             ev.put("timestamp", e.timestamp());
             eventList.add(ev);
         }
+        if (scope != null && eventList.isEmpty()) {
+            // 租户域：触发本次推送的变化没有一条属于本域 ⇒ 本域可见态势未变，不发帧
+            return null;
+        }
+        Map<String, Object> frame = new LinkedHashMap<>();
+        frame.put("type", "celltower-topology");
         frame.put("events", eventList);
         Map<String, Object> snapshot = new LinkedHashMap<>();
         Map<Integer, CellTowerSnapshot> all = topologyService.getAllSnapshots();
-        List<Map<String, Object>> towers = new ArrayList<>();
+        List<CellTowerSnapshot> visibleSnapshots = new ArrayList<>();
         for (CellTowerSnapshot s : all.values()) {
-            if (!visible(scope, s.sysid)) {
-                continue;
+            if (visible(scope, s.sysid)) {
+                visibleSnapshots.add(s);
             }
+        }
+        // 按 sysid 排序：快照 map 的迭代顺序不稳定，而内容指纹要求同一内容总得到同一文本
+        visibleSnapshots.sort(Comparator.comparingInt(s -> s.sysid));
+        List<Map<String, Object>> towers = new ArrayList<>();
+        for (CellTowerSnapshot s : visibleSnapshots) {
             Map<String, Object> tv = new LinkedHashMap<>();
             tv.put("sysid", s.sysid);
             tv.put("cellType", s.cellType);

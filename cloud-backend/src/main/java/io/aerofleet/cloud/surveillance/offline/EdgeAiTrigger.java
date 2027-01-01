@@ -46,23 +46,33 @@ public class EdgeAiTrigger {
     private static final Set<AiDetectType> DEFAULT_ENABLED_TYPES =
             Collections.unmodifiableSet(EnumSet.of(AiDetectType.PERSON, AiDetectType.FIRE));
 
+    /**
+     * 未归属事件的统计桶 key（事件 tenantId == null）。
+     * <p>不能用 {@link TenantContext#NO_ACCESS}（那是「无任何可见性」哨兵），
+     * 也不能用 {@code ConcurrentHashMap} 不允许的 null key；真实租户 ID 从 1 起，不会撞上。</p>
+     */
+    private static final Integer UNASSIGNED_SCOPE = Integer.MIN_VALUE + 1;
+
     /** 各设备启用的检测类型配置。 */
     private final Map<String, Set<AiDetectType>> deviceDetectionConfig = new ConcurrentHashMap<>();
 
-    /** 各检测类型的触发次数统计。 */
-    private final Map<AiDetectType, AtomicLong> detectionCounters = new ConcurrentHashMap<>();
+    /** 各检测类型的触发次数统计（按租户域分桶：key=事件归属租户，未归属走 {@link #UNASSIGNED_SCOPE}）。 */
+    private final Map<AiDetectType, Map<Integer, AtomicLong>> detectionCounters =
+            new ConcurrentHashMap<>();
 
-    /** 各检测类型的最近检测时间戳（毫秒）。 */
-    private final Map<AiDetectType, Long> lastDetectionTimestamps = new ConcurrentHashMap<>();
+    /** 各检测类型的最近检测时间戳（毫秒，按租户域分桶）。 */
+    private final Map<AiDetectType, Map<Integer, Long>> lastDetectionTimestamps =
+            new ConcurrentHashMap<>();
 
     /** 离线报警缓存（可为 null，降级模式）。 */
     @Autowired(required = false)
     private OfflineAlarmCache offlineAlarmCache;
 
     public EdgeAiTrigger() {
-        // 初始化各检测类型的计数器
+        // 初始化各检测类型的计数器（每个类型一个按租户域分桶的 map）
         for (AiDetectType type : AiDetectType.values()) {
-            detectionCounters.put(type, new AtomicLong(0));
+            detectionCounters.put(type, new ConcurrentHashMap<>());
+            lastDetectionTimestamps.put(type, new ConcurrentHashMap<>());
         }
     }
 
@@ -100,6 +110,7 @@ public class EdgeAiTrigger {
         String severity = mapDetectTypeToSeverity(detectType);
         String desc = description != null ? description : buildDefaultDescription(detectType, deviceId);
 
+        Integer eventTenantId = TenantContext.getWritableTenantId();
         OfflineAlarmCache.OfflineAlarmEvent event = new OfflineAlarmCache.OfflineAlarmEvent(
                 deviceId,
                 deviceName,
@@ -111,13 +122,16 @@ public class EdgeAiTrigger {
                 0.0,
                 now,
                 now,
-                TenantContext.getWritableTenantId());
+                eventTenantId);
 
         offlineAlarmCache.cacheAlarm(event);
 
-        // 更新统计
-        detectionCounters.get(detectType).incrementAndGet();
-        lastDetectionTimestamps.put(detectType, now);
+        // 更新统计（与事件同一租户归属分桶：租户域只计入本租户、未归属只对全局域可见）
+        Integer bucket = scopeKey(eventTenantId);
+        detectionCounters.get(detectType)
+                .computeIfAbsent(bucket, k -> new AtomicLong(0))
+                .incrementAndGet();
+        lastDetectionTimestamps.get(detectType).put(bucket, now);
 
         log.info("边缘 AI 检测触发: deviceId={} detectType={} eventType={} severity={}",
                 deviceId, detectType, eventType, severity);
@@ -125,35 +139,88 @@ public class EdgeAiTrigger {
     }
 
     /**
-     * 获取边缘 AI 检测统计信息。
+     * 获取当前调用者租户域可见的边缘 AI 检测统计信息。
      *
      * @return 统计 map（含各类型检测次数、最近检测时间）
      */
     public Map<String, Object> getDetectionStats() {
+        return getDetectionStats(TenantContext.getEffectiveTenantId());
+    }
+
+    /**
+     * 获取指定租户域可见的边缘 AI 检测统计信息。
+     * <p>口径（2026-12-28 决策 7B，与 {@link OfflineAlarmCache} 同源）：{@code tenantScope == null}
+     * （全局域）聚合全部（含未归属事件）；{@link TenantContext#NO_ACCESS} 全零；
+     * 具体租户只统计归属该租户的触发（未归属事件仅全局域可见）。</p>
+     *
+     * @param tenantScope 调用者租户域（{@link TenantContext#getEffectiveTenantId()} 的捕获值）
+     * @return 统计 map（含各类型检测次数、最近检测时间）
+     */
+    public Map<String, Object> getDetectionStats(Integer tenantScope) {
         Map<String, Object> stats = new LinkedHashMap<>();
 
         // 各检测类型触发次数
         Map<String, Long> counts = new LinkedHashMap<>();
         for (AiDetectType type : AiDetectType.values()) {
-            counts.put(type.name(), detectionCounters.get(type).get());
+            counts.put(type.name(), countFor(type, tenantScope));
         }
         stats.put("detectionCounts", counts);
 
         // 各检测类型最近触发时间
         Map<String, Long> lastTimes = new LinkedHashMap<>();
         for (AiDetectType type : AiDetectType.values()) {
-            lastTimes.put(type.name(), lastDetectionTimestamps.getOrDefault(type, 0L));
+            lastTimes.put(type.name(), lastDetectionTimeFor(type, tenantScope));
         }
         stats.put("lastDetectionTimestamps", lastTimes);
 
         // 总触发次数
         long totalDetections = 0;
-        for (AtomicLong counter : detectionCounters.values()) {
-            totalDetections += counter.get();
+        for (Long count : counts.values()) {
+            totalDetections += count;
         }
         stats.put("totalDetections", totalDetections);
 
         return stats;
+    }
+
+    /** 某类型在指定租户域的触发次数（全局域=全部桶之和；NO_ACCESS=0；租户域=该租户桶）。 */
+    private long countFor(AiDetectType type, Integer tenantScope) {
+        Map<Integer, AtomicLong> buckets = detectionCounters.get(type);
+        if (tenantScope == null) {
+            long total = 0;
+            for (AtomicLong counter : buckets.values()) {
+                total += counter.get();
+            }
+            return total;
+        }
+        if (TenantContext.NO_ACCESS.equals(tenantScope)) {
+            return 0L;
+        }
+        AtomicLong counter = buckets.get(scopeKey(tenantScope));
+        return counter == null ? 0L : counter.get();
+    }
+
+    /** 某类型在指定租户域的最近触发时间（全局域=各桶最大值；无记录=0）。 */
+    private long lastDetectionTimeFor(AiDetectType type, Integer tenantScope) {
+        Map<Integer, Long> buckets = lastDetectionTimestamps.get(type);
+        if (tenantScope == null) {
+            long latest = 0L;
+            for (Long ts : buckets.values()) {
+                if (ts != null && ts > latest) {
+                    latest = ts;
+                }
+            }
+            return latest;
+        }
+        if (TenantContext.NO_ACCESS.equals(tenantScope)) {
+            return 0L;
+        }
+        return buckets.getOrDefault(scopeKey(tenantScope), 0L);
+    }
+
+    /** 租户 ID → 统计桶 key（null=未归属走内部哨兵，避免 ConcurrentHashMap 拒绝 null key）。 */
+    private static Integer scopeKey(Integer tenantId) {
+        return tenantId == null ? UNASSIGNED_SCOPE : tenantId;
     }
 
     /**

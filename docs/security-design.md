@@ -458,6 +458,11 @@ SSE 的 `Authorization` 头问题（`EventSource` 带不了自定义头，故 pr
 - **WS 推送租户化（PR-E，2026-12-29，详见 decisions §7.11）**：`broadcastByTenantScope` 逐租户域渲染 +
   `DeviceRegistry.isVisibleToScope` 显式域可见性；Mesh / CellTower / DisasterComm 三个 pusher 改逐域渲染
   （嵌套 snapshot 与 from/to 事件不再退回公共广播；状态帧等无 sysid 的标量仍走公共基础设施通道）。
+- **复核 Low 项收口（2027-01-02，详见 decisions §7.12）**：离线报警统计按租户域分桶
+  （`/edge-ai/stats` 计数 / 时间与 `/cache-stats` 的 `evictedCount`；全局域仍为进程总账）；
+  WS 逐域渲染的 Mesh / CellTower / DisasterComm 在租户域无可发内容时不发空帧，
+  Mesh / CellTower / SatLink 租户域帧的 `version` 改为域内内容版本（`ScopedVersion`），
+  SatLink 另按域内容指纹去重——不再借全局版本计数器或空帧节奏泄露他租户活动。
 - 回归测试：`SysidVisibilityInterceptorTest`（规则 12 例 + 真实 MVC 拦截器链 6 例）、
   `TenantVisibilityGuardTest`、`SysidVisibilityBodyAdviceTest`、`TenantSurfaceChainTest`（链级：
   body/query sysid 404、列表过滤、资源 ID 归属、报警 upsert 409、ApiKey 豁免回归）、

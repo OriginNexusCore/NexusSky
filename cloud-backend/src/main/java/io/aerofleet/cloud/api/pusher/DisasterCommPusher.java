@@ -21,6 +21,8 @@ import java.util.Map;
  * 灾害模式状态（mode / triggerReason / affectedNodes 等标量）按公共基础设施通道广播；
  * 分簇拓扑与 QoS 队列含无人机 sysid ⇒ 按租户域逐份渲染投递（口径-6，2026-12-29 PR-E）：
  * 簇头不可见整簇隐藏、成员逐个过滤；QoS 队列两端都可见才出现（targetSysid=0 是广播哨兵，不算设备）。
+ * <p>2027-01-02（复核 Low 项）：租户域过滤后一条可见内容都没有时渲染器返回 {@code null} 不发帧
+ * （否则「空分簇 / 空 QoS 帧」的有无与节奏本身就是其他租户活动的侧信道）；全局域行为不变。
  * <p>
  * 推送帧类型：
  * <pre>
@@ -70,9 +72,14 @@ public class DisasterCommPusher {
         }
         handler.broadcastByTenantScope(scope -> {
             try {
+                Map<String, Object> filtered = filterClusterTopology(scope, topology);
+                if (scope != null && ((List<?>) filtered.get("clusters")).isEmpty()) {
+                    // 租户域没有可见簇：本域可见态势未变，不发空帧
+                    return null;
+                }
                 Map<String, Object> frame = new LinkedHashMap<>();
                 frame.put("type", "disaster-cluster");
-                frame.put("topology", filterClusterTopology(scope, topology));
+                frame.put("topology", filtered);
                 frame.put("timestamp", System.currentTimeMillis());
                 return mapper.writeValueAsString(frame);
             } catch (Exception e) {
@@ -90,9 +97,14 @@ public class DisasterCommPusher {
         }
         handler.broadcastByTenantScope(scope -> {
             try {
+                Map<String, Object> filtered = filterQoSStatus(scope, qosStatus);
+                if (scope != null && ((List<?>) filtered.get("queues")).isEmpty()) {
+                    // 租户域没有可见 QoS 队列：本域可见态势未变，不发空帧
+                    return null;
+                }
                 Map<String, Object> frame = new LinkedHashMap<>();
                 frame.put("type", "disaster-qos");
-                frame.put("qos", filterQoSStatus(scope, qosStatus));
+                frame.put("qos", filtered);
                 frame.put("timestamp", System.currentTimeMillis());
                 return mapper.writeValueAsString(frame);
             } catch (Exception e) {

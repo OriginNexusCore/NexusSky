@@ -5,9 +5,12 @@ import io.aerofleet.cloud.api.dto.CellTowerSnapshot;
 import io.aerofleet.cloud.api.dto.MeshNodeSnapshot;
 import io.aerofleet.cloud.api.service.CellTowerTopologyService;
 import io.aerofleet.cloud.api.service.MeshTopologyService;
+import io.aerofleet.cloud.api.service.SatLinkMonitorService;
 import io.aerofleet.cloud.api.ws.TelemetryWebSocketHandler;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.mavlink.messages.HierarchicalRouteDecisionMsg;
+import io.aerofleet.mavlink.messages.SatLinkStatusMsg;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -19,6 +22,7 @@ import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -102,7 +106,8 @@ class PusherTenantScopeTest {
         registry.registerIfAbsent(9);
         registry.assignTenant(9, TenantContext.NO_ACCESS);
         assertThat(registry.isVisibleToScope(TenantContext.NO_ACCESS, 9)).isFalse();
-        MeshTopologyPusher pusher = new MeshTopologyPusher(handler, meshTopology(), MAPPER, registry);
+        MeshTopologyService topology = meshTopology();
+        MeshTopologyPusher pusher = new MeshTopologyPusher(handler, topology, MAPPER, registry);
 
         pusher.pushOnce();
         Function<Integer, String> renderer = captureRenderer(handler);
@@ -119,20 +124,24 @@ class PusherTenantScopeTest {
         assertThat(events7).anySatisfy(e -> {
             assertThat(e).containsEntry("from", 1).containsEntry("to", 3);
         });
+        // 租户域版本：不是全局计数器 9，而是本域独立的 1
+        assertThat(((Number) frame7.get("version")).longValue()).isEqualTo(1L);
 
-        // 租户 8：只有节点 2；事件全隐藏（都涉及 1）
-        Map<String, Object> frame8 = parse(renderer.apply(8));
-        Map<String, Object> snap8 = (Map<String, Object>) frame8.get("snapshot");
-        assertThat(snap8.get("nodeCount")).isEqualTo(1);
-        assertThat((List<Map<String, Object>>) snap8.get("nodes"))
-                .extracting(n -> n.get("sysid")).containsExactly(2);
-        assertThat((List<?>) frame8.get("events")).isEmpty();
+        // 租户 8：事件全隐藏（都涉及 1）⇒ 本域可见态势未变，不发空帧（返回 null）
+        assertThat(renderer.apply(8)).isNull();
 
         // 全局域：全量（2 节点、3 事件）
         Map<String, Object> global = parse(renderer.apply(null));
         Map<String, Object> snapGlobal = (Map<String, Object>) global.get("snapshot");
         assertThat(snapGlobal.get("nodeCount")).isEqualTo(2);
         assertThat((List<?>) global.get("events")).hasSize(3);
+        assertThat(((Number) global.get("version")).longValue()).isEqualTo(9L);
+
+        // 全局版本继续变化（模拟他租户活动）不影响租户域已发出的版本号
+        when(topology.currentVersion()).thenReturn(42L);
+        Map<String, Object> frame7Again = parse(renderer.apply(7));
+        assertThat(((Number) frame7Again.get("version")).longValue()).isEqualTo(1L);
+        assertThat(((Number) parse(renderer.apply(null)).get("version")).longValue()).isEqualTo(42L);
     }
 
     @Test
@@ -144,10 +153,8 @@ class PusherTenantScopeTest {
         pusher.pushOnce();
         Function<Integer, String> renderer = captureRenderer(handler);
 
-        Map<String, Object> frame7 = parse(renderer.apply(7));
-        Map<String, Object> snap7 = (Map<String, Object>) frame7.get("snapshot");
-        assertThat(snap7.get("nodeCount")).isEqualTo(0);
-        assertThat((List<?>) frame7.get("events")).isEmpty();
+        // 无注册表 ⇒ 租户域看不到任何事件（fail-closed）⇒ 不渲染、不发空帧
+        assertThat(renderer.apply(7)).isNull();
 
         Map<String, Object> global = parse(renderer.apply(null));
         Map<String, Object> snapGlobal = (Map<String, Object>) global.get("snapshot");
@@ -180,8 +187,9 @@ class PusherTenantScopeTest {
     @DisplayName("基站：基站/终端计数/事件按域过滤")
     void cellTowerPusherRendersPerTenantScope() throws Exception {
         TelemetryWebSocketHandler handler = mockHandler();
+        CellTowerTopologyService topology = cellTowerTopology();
         CellTowerPusher pusher = new CellTowerPusher(
-                handler, cellTowerTopology(), MAPPER, registry());
+                handler, topology, MAPPER, registry());
 
         pusher.pushOnce();
         Function<Integer, String> renderer = captureRenderer(handler);
@@ -194,13 +202,11 @@ class PusherTenantScopeTest {
         assertThat((List<Map<String, Object>>) snap7.get("towers"))
                 .extracting(t -> t.get("sysid")).containsExactly(1);
         assertThat((List<?>) frame7.get("events")).hasSize(1);
+        // 租户域版本：不是全局计数器 3，而是本域独立的 1
+        assertThat(((Number) frame7.get("version")).longValue()).isEqualTo(1L);
 
-        // 租户 8：基站 2、terminalCount=1、事件全隐藏
-        Map<String, Object> frame8 = parse(renderer.apply(8));
-        Map<String, Object> snap8 = (Map<String, Object>) frame8.get("snapshot");
-        assertThat(snap8.get("towerCount")).isEqualTo(1);
-        assertThat(snap8.get("terminalCount")).isEqualTo(1);
-        assertThat((List<?>) frame8.get("events")).isEmpty();
+        // 租户 8：事件全隐藏（TOWER_ONLINE(1,0) / HANDOVER(1,2) 均涉 1）⇒ 本域可见态势未变，不发空帧
+        assertThat(renderer.apply(8)).isNull();
 
         // 全局域：全量
         Map<String, Object> global = parse(renderer.apply(null));
@@ -208,6 +214,13 @@ class PusherTenantScopeTest {
         assertThat(snapGlobal.get("towerCount")).isEqualTo(2);
         assertThat(snapGlobal.get("terminalCount")).isEqualTo(2);
         assertThat((List<?>) global.get("events")).hasSize(2);
+        assertThat(((Number) global.get("version")).longValue()).isEqualTo(3L);
+
+        // 全局版本继续变化（模拟他租户活动）不影响租户域已发出的版本号
+        when(topology.currentVersion()).thenReturn(55L);
+        Map<String, Object> frame7Again = parse(renderer.apply(7));
+        assertThat(((Number) frame7Again.get("version")).longValue()).isEqualTo(1L);
+        assertThat(((Number) parse(renderer.apply(null)).get("version")).longValue()).isEqualTo(55L);
     }
 
     // =====================================================================
@@ -277,6 +290,9 @@ class PusherTenantScopeTest {
         assertThat(c8.get("clusterId")).isEqualTo(2);
         assertThat((List<Integer>) c8.get("members")).containsExactly(2);
 
+        // 租户 9 没有任何可见簇 ⇒ 不发空帧
+        assertThat(renderer.apply(9)).isNull();
+
         Map<String, Object> global = parse(renderer.apply(null));
         Map<String, Object> topoG = (Map<String, Object>) global.get("topology");
         assertThat(topoG.get("clusterCount")).isEqualTo(2);
@@ -299,12 +315,78 @@ class PusherTenantScopeTest {
         List<Map<String, Object>> queues7 = (List<Map<String, Object>>) qos7.get("queues");
         assertThat(queues7).extracting(q -> q.get("routeId")).containsExactly(1, 3);
 
-        // 租户 8：q2 的 target=1 不可见 → 无队列
-        Map<String, Object> qos8 = (Map<String, Object>) parse(renderer.apply(8)).get("qos");
-        assertThat(qos8.get("queueCount")).isEqualTo(0);
+        // 租户 8：q1/q3 的 source=1、q2 的 target=1 均不可见 → 无可见队列 ⇒ 不发空帧
+        assertThat(renderer.apply(8)).isNull();
 
         Map<String, Object> qosG = (Map<String, Object>) parse(renderer.apply(null)).get("qos");
         assertThat(qosG.get("queueCount")).isEqualTo(3);
+    }
+
+    // =====================================================================
+    // SatLinkPusher
+    // =====================================================================
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("卫星链路：租户域版本独立于全局计数器；他租户的路由决策变化不向本域重复发帧")
+    void satLinkPusherUsesScopedVersionAndSkipsUnchangedScopes() throws Exception {
+        TelemetryWebSocketHandler handler = mockHandler();
+        SatLinkMonitorService monitor = new SatLinkMonitorService(registry());
+        monitor.onSatLinkStatus(1, SatLinkStatusMsg.simulated(1, 1, 45, 120, 60, 10, 0L, 1, 1L));
+        monitor.onHierarchicalRouteDecision(1,
+                new HierarchicalRouteDecisionMsg(0, 3, 3, 60, List.of(1), 0, "via sat", 10L));
+        monitor.onHierarchicalRouteDecision(2,
+                new HierarchicalRouteDecisionMsg(0, 3, 3, 80, List.of(2), 0, "via sat", 20L));
+        SatLinkPusher pusher = new SatLinkPusher(handler, monitor, MAPPER);
+
+        long globalVersion1 = monitor.currentVersion();
+        pusher.pushOnce();
+        Function<Integer, String> renderer = captureRenderer(handler);
+
+        // 租户 7：只看得到 reporter=1 的路由决策；版本是本域独立的 1，不暴露全局计数器
+        Map<String, Object> frame7 = parse(renderer.apply(7));
+        assertThat((List<?>) frame7.get("routeDecisions")).hasSize(1);
+        assertThat((List<?>) frame7.get("satLinks")).hasSize(1);
+        assertThat(((Number) frame7.get("version")).longValue()).isEqualTo(1L)
+                .isNotEqualTo(globalVersion1);
+        // 租户 8：只看得到 reporter=2 的路由决策，同样从 1 起
+        Map<String, Object> frame8 = parse(renderer.apply(8));
+        assertThat((List<?>) frame8.get("routeDecisions")).hasSize(1);
+        assertThat(((Number) frame8.get("version")).longValue()).isEqualTo(1L);
+        // 全局域：全量 + 原全局版本号
+        Map<String, Object> global = parse(renderer.apply(null));
+        assertThat((List<?>) global.get("routeDecisions")).hasSize(2);
+        assertThat(((Number) global.get("version")).longValue()).isEqualTo(globalVersion1);
+
+        // 只有租户 8 的路由决策变化：全局 version 递增，但租户 7 的可见内容没变 ⇒ 不向租户 7 发帧
+        monitor.onHierarchicalRouteDecision(2,
+                new HierarchicalRouteDecisionMsg(0, 3, 3, 90, List.of(2), 0, "via sat-2", 30L));
+        long globalVersion2 = monitor.currentVersion();
+        assertThat(globalVersion2).isGreaterThan(globalVersion1);
+        clearInvocations(handler);
+        pusher.pushOnce();
+        Function<Integer, String> renderer2 = captureRenderer(handler);
+        assertThat(renderer2.apply(7)).isNull();
+        Map<String, Object> frame8b = parse(renderer2.apply(8));
+        assertThat((List<?>) frame8b.get("routeDecisions")).hasSize(2);
+        assertThat(((Number) frame8b.get("version")).longValue()).isEqualTo(2L);
+        Map<String, Object> global2 = parse(renderer2.apply(null));
+        assertThat(((Number) global2.get("version")).longValue()).isEqualTo(globalVersion2);
+        assertThat((List<?>) global2.get("routeDecisions")).hasSize(3);
+        // 同一域内容重复渲染（指纹不变）：不再发帧（返回 null，版本号也不推进）
+        assertThat(renderer2.apply(8)).isNull();
+
+        // 公共基础设施（卫星链路状态）变化：各租户域都可见 ⇒ 各域版本 +1 且都收到帧
+        monitor.onSatLinkStatus(1, SatLinkStatusMsg.simulated(1, 1, 50, 120, 70, 10, 0L, 1, 2L));
+        clearInvocations(handler);
+        pusher.pushOnce();
+        Function<Integer, String> renderer3 = captureRenderer(handler);
+        Map<String, Object> frame7c = parse(renderer3.apply(7));
+        assertThat(((Number) frame7c.get("version")).longValue()).isEqualTo(2L);
+        Map<String, Object> frame8c = parse(renderer3.apply(8));
+        assertThat(((Number) frame8c.get("version")).longValue()).isEqualTo(3L);
+        assertThat(((Number) parse(renderer3.apply(null)).get("version")).longValue())
+                .isEqualTo(monitor.currentVersion());
     }
 
     @Test
