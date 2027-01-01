@@ -17,6 +17,12 @@
 
 ## [Unreleased]
 
+### fix(security) — ExternalVisionSource 信任边界加固：响应体 1 MiB 上限 + 非 HTTPS 告警
+
+- 审计 P1（external vision 信任边界）：外部推理响应原用 `BodyHandlers.ofString()` 无上限读入内存，异常/被攻陷的推理服务可返回超大响应把后端拖垮 → 改 `BodyHandlers.ofInputStream()`，最多读 `MAX_RESPONSE_BYTES + 1`（1 MiB），超限按推理失败处理（`detectChecked ok=false`，CaptureService 回退投影源并标 `truth(fallback)`）；非 200 不读 body 直接失败。
+- endpoint 不是 `https://` 时启动打 WARN（请求帧与检测结果明文传输，仅建议本机/可信内网）；不强制拒绝以兼容现有内网 http 部署。
+- 测试：`ExternalVisionSourceTest` +1（响应体 1 MiB+1 → ok=false 且零检出），15/15；全仓 Java 计数同步 6920→6921、cloud-backend 4621→4622（`gen-doc-counts.py` 自动订正 10 文件 22 处）。
+
 ### chore(security) — trivy 豁免 11 条到期前复核：OSS 支持线仍无修复版，统一续期至 2027-04-30
 
 2027-01-02 到期前复核（issue #483，`.trivyignore.yaml` 11 条豁免原 `expired_at: 2027-01-31`）：
