@@ -17,7 +17,7 @@
 4. [NexusSky 与 SITL 对接配置](#4-nexussky-与-sitl-对接配置)
 5. [兼容性验证清单](#5-兼容性验证清单)
 6. [验证脚本使用指南](#6-验证脚本使用指南)
-7. [NexusSky 扩展消息（30000-30063）](#7-nexussky-扩展消息420-30063)
+7. [NexusSky 扩展消息（30000-30066）](#7-nexussky-扩展消息30000-30066)
 8. [常见问题和解决方案](#8-常见问题和解决方案)
 9. [已知边界与限制](#9-已知边界与限制)
 10. [PX4 SITL 协议兼容性验证](#10-px4-sitl-协议兼容性验证)
@@ -254,11 +254,11 @@ cloud-backend `UdpGateway` + `TelemetryIngestService` 已实现以下兼容处�
 - [x] **命令协议**：COMMAND_LONG / COMMAND_ACK `[AP-实测]`（arm / start / set_mode 全走 ACK 往返）
 - [x] **v1/v2 兼容**：v1 帧（STX=0xFE）与 v2 帧（STX=0xFD）混合流自动识别 `[离线]`（本次 AP 流为纯 v2）
 - [x] **CRC 校验**：所有帧 CRC-16/X.25 校验通过 `[AP-实测]`（含尾零裁剪帧解码回归，见 §11.2-①）
-- [x] **扩展消息**：30000-30063 全部 51 条编解码一致（含可变长度消息）`[离线]`+`[仿真]`
+- [x] **扩展消息**：30000-30066 全部 54 条编解码一致（含可变长度消息）`[离线]`+`[仿真]`
 
 ### 5.3 NexusSky 扩展消息验证
 
-> SITL 固件不会发出私有扩展消息（30000-30063），该组由 drone-sim e2e 与离线自检覆盖——`[仿真]`/`[离线]` 口径同 §5.2 图例。
+> SITL 固件不会发出私有扩展消息（30000-30066），该组由 drone-sim e2e 与离线自检覆盖——`[仿真]`/`[离线]` 口径同 §5.2 图例。
 
 - [x] **M2 喷洒物流**（30003-30006）：SPRAY_STATUS / SPRAY_COMMAND / GRIPPER_COMMAND / PAYLOAD_STATUS `[仿真]`
 - [x] **M0b 环境气象**（30001-30002）：ENVIRONMENT_ALERT / ENVIRONMENT_STATUS `[仿真]`
@@ -295,7 +295,7 @@ python3 scripts/mavlink-compatibility-check.py --list-messages
 **验证内容**：
 1. CRC-16/X.25 标准测试向量
 2. 标准 MAVLink 消息（HEARTBEAT / ATTITUDE / GLOBAL_POSITION_INT / MISSION_ITEM_INT）编解码往返
-3. NexusSky 扩展消息（30000-30063）帧层透传往返（全部 51 条）
+3. NexusSky 扩展消息（30000-30066）帧层透传往返（全部 54 条）
 4. MAVLink v1 vs v2 帧兼容性（混合流自动识别、扩展消息 v1 拒绝）
 5. 消息 ID 无冲突检查
 6. 端到端：发送帧到 cloud-backend UDP 14550，接收 GCS 心跳响应
@@ -329,14 +329,14 @@ python3 scripts/mavlink-compatibility-check.py --list-messages
 
 ---
 
-## 7. NexusSky 扩展消息（30000-30063）
+## 7. NexusSky 扩展消息（30000-30066）
 
-NexusSky 在 MAVLink 标准消息之外定义了 51 条自定义扩展消息，
-msgId 区间 **30000-30063**（私有方言段 30000-30099），与 MAVLink 官方消息无冲突。
+NexusSky 在 MAVLink 标准消息之外定义了 54 条自定义扩展消息，
+msgId 区间 **30000-30066**（私有方言段 30000-30099），与 MAVLink 官方消息无冲突。
 
 > **治理搬迁说明（2026-10）**：扩展消息原先使用 msgId 420-483，该段位于 common.xml
 > 官方分配带 300-10000 内，其中 420/437/440 已与官方消息实锤冲突（420=RADIO_RC_CHANNELS、
-> 437=AVAILABLE_MODES_MONITOR、440=ILLUMINATOR_STATUS）。全部 51 条消息已等差平移
+> 437=AVAILABLE_MODES_MONITOR、440=ILLUMINATOR_STATUS）。全部 54 条消息已等差平移
 > +29580 至私有方言段（MAVLink 治理规则：私有方言可使用 300-10000 之外的任意区间）。
 > CRC_EXTRA 与 payload 布局不变（CRC_EXTRA 由字段签名决定，与 msgId 无关）；飞行日志
 > 存领域 JSON、不含原始 msgId，历史数据与回放不受影响。
@@ -347,7 +347,7 @@ msgId 区间 **30000-30063**（私有方言段 30000-30099），与 MAVLink 官�
 > MAV_CMD（环境配置 310-312、喷洒/抛投/载荷 320-322、雷达/旋翼配置 420/421）原先
 > 直接使用 MAVLink 官方/方言命令分配带的数值，其中 420/421 与 ArduPilot 方言实锤
 > 冲突（420=NAV_GUIDED_ENABLE、421=NAV_CONTINUE_AND_CHANGE_ALT）。全部 8 条已搬入
-> 私有区**命令子段 30080-30099**（消息占 30000-30063；命令与消息分属不同命名空间，
+> 私有区**命令子段 30080-30099**（消息占 30000-30066；命令与消息分属不同命名空间，
 > 数值本可重叠，分段纯为日志可读性）：310→30080 / 311→30081 / 312→30082 /
 > 320→30083 / 321→30084 / 322→30085 / 420→30086 / 421→30087。常量统一收口在
 > `MavEnums.MAV_CMD_NEXUS_*`（云端下发与机载 switch 派发共用一份），并由双测试
@@ -498,7 +498,7 @@ PYTHON=python ./scripts/sitl-compatibility-test.sh
 
 ### 9.2 协议兼容边界
 
-- **扩展消息**：PX4 / ArduPilot SITL 不发送 NexusSky 扩展消息（30000-30063），
+- **扩展消息**：PX4 / ArduPilot SITL 不发送 NexusSky 扩展消息（30000-30066），
   扩展消息兼容性通过离线自检和 drone-sim 验证
 - **MAVLink v1**：扩展消息（msgId > 255）无法用 v1 帧发送，必须用 v2
 - **可变长度消息**：4 条可变长度消息的帧层验证使用固定示例 payload，
@@ -612,7 +612,7 @@ ALL PX4 SITL TESTS PASSED
 | 编译时间 | PX4 SITL 首次编译约 20-40 分钟 | 仅首次需要 |
 | GPS 解锁 | SITL 的 GPS 信号依赖 EKF，ARM 前可能需等待 GPS 3D fix | 可设 `COM_ARM_WO_GPS=1` 绕过 |
 | Datalink Failsafe | PX4 在链路静默 ~15s 后触发 RTL | cloud-backend 的 1Hz GCS 心跳应维持链路 |
-| 扩展消息 | PX4 SITL 不发送 NexusSky 扩展消息（30000-30063） | 扩展消息通过离线自检和 drone-sim 验证 |
+| 扩展消息 | PX4 SITL 不发送 NexusSky 扩展消息（30000-30066） | 扩展消息通过离线自检和 drone-sim 验证 |
 | 无硬件链路 | SITL 无法验证串口 / CAN / I2C 等硬件接口 | 需真机测试覆盖 |
 | 实时性 | SITL 非硬实时，高负载时仿真步长可能抖动 | 不影响协议验证，影响时序敏感场景 |
 
