@@ -17,6 +17,21 @@
 
 ## [Unreleased]
 
+### fix(security) — 租户面复核 Low 项收口：离线报警统计域隔离 + WS 逐域空帧/全局版本侧信道
+
+2027-01-02 收口独立复核（v1.0.9 节「仍留待后续（Low）」）遗留的两项租户面信息泄露：
+
+- **离线报警统计按租户域分桶**（`/edge-ai/stats` 与 `/cache-stats`）：
+  - `EdgeAiTrigger` 的检测计数 / 最近检测时间由全局聚合改为按事件归属租户分桶：租户域只返回本租户的计数与时间戳；全局域（无租户上下文 / 全局管理员）仍聚合全部（含未归属事件）；`TenantContext.NO_ACCESS` 全零；未归属事件（全局管理员写入）只进入全局域，不污染任何租户。`/edge-ai/stats` 响应字段（`detectionCounts` / `lastDetectionTimestamps` / `totalDetections`）不变。
+  - `OfflineAlarmCache` 的累计驱逐数（`evictedCount`）同样按被驱逐事件的租户归属分桶：`/cache-stats` 对租户域只返回本租户被驱逐的条数（全局域仍为进程总账，未归属仅全局可见），`maxCacheSize` 保持静态容量参数；`evictedCount()` 无参重载仍是全局总账（兼容既有调用）。
+- **WS 逐域渲染不再发「租户域空帧」、租户域版本号去全局化**：
+  - `MeshTopologyPusher` / `CellTowerPusher` / `DisasterCommPusher`：租户域过滤后没有任何可见事件 / 可见簇 / 可见 QoS 队列时渲染器返回 `null`，不再给该租户会话投一帧「空事件/空列表」的旧快照（帧的有无与节奏本身就是他租户活动的侧信道）；全局域照常。
+  - 新增包内 `ScopedVersion`：租户域帧里的 `version` 改为域内内容版本号（仅本域可见内容指纹变化才递增，其余租户活动不推进、也不触发本域帧）；`MeshTopologyPusher` / `CellTowerPusher` 租户域不再复用 `topologyService.currentVersion()` 全局计数器，并快照按 sysid 排序保证指纹稳定。
+  - `SatLinkPusher`：租户域按可见内容（公共 `satLinks` + `strategy` + 本域 `routeDecisions`）指纹去重——只有其他租户的路由决策变化时，本域渲染返回 `null` 不发帧、不推进域内版本号；全局域仍用 `monitorService.currentVersion()` 并收全量。
+- **测试**：`OfflineAlarmTenantIsolationTest` +3（边缘 AI 统计按租户分桶 / 驱逐计数按被驱逐事件归属分桶 / 控制器端点按请求租户返回）；`PusherTenantScopeTest` 更新既有断言并 +1、`TelemetryReadSurfaceVisibilityTest` 回归（SatLink 域内版本与按域去重），合计 +4 例；定向测试 60+ 例全绿（离线报警 4 类 46 例 + 推送 3 类）。
+- **文档**：`docs/decisions-2026-12-27-tenant-surface-hardening.md` §7.12 记录收口；`docs/security-design.md` 租户面小节补一行；测试计数按实测同步（Java 6922→6926 / cloud-backend 4623→4627（本批 +4），前端 728 不变）。
+- **未改**：`/mesh/topology`、`/celltowers` 等 REST 读面本就是 ADMIN-only 全网视图，`version` 仍为全局计数；其他公共基础设施 pusher（Hardware / Obstacle / Terrain / EmergencyOrch 等）不受影响。
+
 ### fix(security) — staging/prod 限飞区命令拦截默认 fail-closed
 
 - 审计 P0（geofence fail-closed 可选/默认 fail-open）：`aerofleet.geofence.restriction.intercept-fail-closed` 基础配置默认 false（dev/test 保留 fail-open 以便无数据源演练）；**staging 与 prod profile 显式设为 true** —— 限飞区数据加载失败/为空时拒绝 ARM/TAKEOFF（DENY `NO_RESTRICTION_DATA`），不再静默放行。默认 `source-type=MOCK` 内置 3 个区域不会触发；接入真实 LOCAL_FILE/HTTP 数据源后数据缺失即拒发命令。

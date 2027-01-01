@@ -54,6 +54,18 @@ public class OfflineAlarmCache {
     private final java.util.concurrent.atomic.AtomicLong evictedCount =
             new java.util.concurrent.atomic.AtomicLong(0L);
 
+    /**
+     * 被容量驱逐掉的报警事件累计数（按被驱逐事件的租户归属分桶）。
+     * <p>为什么按租户分桶：{@link #evictedCount()} 是全局累计账，直接发给租户会话就成了一条
+     * 全局聚合侧信道（能从别人的驱逐波动反推其他租户的断网报警量）。租户域只应看到
+     * 归属本租户的驱逐数；未归属事件与总账只对全局域可见。</p>
+     */
+    private final java.util.concurrent.ConcurrentHashMap<Integer, java.util.concurrent.atomic.AtomicLong>
+            evictedByScope = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 未归属事件（tenantId == null）的回收桶 key（与 EdgeAiTrigger 同口径，避开 NO_ACCESS 哨兵）。 */
+    private static final Integer UNASSIGNED_SCOPE = Integer.MIN_VALUE + 1;
+
     /** 报警事件存储（可为 null，降级模式）。 */
     @Autowired(required = false)
     private AlarmEventStore alarmEventStore;
@@ -86,6 +98,8 @@ public class OfflineAlarmCache {
             OfflineAlarmEvent evicted = queue.poll();
             if (evicted != null) {
                 evictedCount.incrementAndGet();
+                evictedByScope.computeIfAbsent(scopeKey(evicted.tenantId),
+                        k -> new java.util.concurrent.atomic.AtomicLong(0L)).incrementAndGet();
                 log.warn("离线报警缓存超容量，驱逐最旧事件: deviceId={} timestampMs={} evictedTotal={}",
                         evicted.deviceId, evicted.timestampMs, evictedCount.get());
             }
@@ -223,7 +237,29 @@ public class OfflineAlarmCache {
      * （{@code docs/persistence-and-dead-surface-audit.md} §3.3 记的就是这条边界）。
      */
     public long evictedCount() {
-        return evictedCount.get();
+        return evictedCount(null);
+    }
+
+    /**
+     * 指定租户域可见的累计驱逐数。
+     * <p>口径与 {@link #getCacheStats(Integer)} 一致：全局域（null）=进程总账（含未归属事件）；
+     * {@link TenantContext#NO_ACCESS} = 0；具体租户 = 被驱逐事件中归属该租户的条数
+     * （未归属事件仅全局域可见）。</p>
+     */
+    public long evictedCount(Integer tenantScope) {
+        if (tenantScope == null) {
+            return evictedCount.get();
+        }
+        if (TenantContext.NO_ACCESS.equals(tenantScope)) {
+            return 0L;
+        }
+        java.util.concurrent.atomic.AtomicLong scoped = evictedByScope.get(scopeKey(tenantScope));
+        return scoped == null ? 0L : scoped.get();
+    }
+
+    /** 租户 ID → 驱逐计数桶 key（null=未归属走内部哨兵，避免 ConcurrentHashMap 拒绝 null key）。 */
+    private static Integer scopeKey(Integer tenantId) {
+        return tenantId == null ? UNASSIGNED_SCOPE : tenantId;
     }
 
     /**
@@ -238,14 +274,15 @@ public class OfflineAlarmCache {
     /**
      * 获取指定租户域可见的缓存统计信息。
      * <p>totalCount/oldestTimestampMs/newestTimestampMs 按该域可见事件计算；
-     * maxCacheSize/evictedCount 是缓存整体容量参数，不随租户变化。</p>
+     * maxCacheSize 是缓存整体静态容量参数，不随租户变化；evictedCount 按被驱逐事件的
+     * 租户归属分桶（{@link #evictedCount(Integer)}，租户域只看到自己的驱逐数，不再暴露全局账）。</p>
      */
     public Map<String, Object> getCacheStats(Integer tenantScope) {
         List<OfflineAlarmEvent> visible = getPendingAlarms(tenantScope);
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("totalCount", visible.size());
         stats.put("maxCacheSize", maxCacheSize);
-        stats.put("evictedCount", evictedCount.get());
+        stats.put("evictedCount", evictedCount(tenantScope));
 
         long oldest = Long.MAX_VALUE;
         long newest = Long.MIN_VALUE;

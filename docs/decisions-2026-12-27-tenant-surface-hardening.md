@@ -345,3 +345,22 @@ OPERATOR 与 ADMIN 两遍、每 40 个请求轮换私有租户避开 `TenantInte
   - 无注册表（单测兼容构造）⇒ 租户域 fail-closed、全局域照常。
 - **测试**：`PusherTenantScopeTest`（6：Mesh / CellTower / DisasterComm 各域过滤 + 无注册表 fail-closed +
   状态帧公共通道）、`TelemetryWsTenantIsolationTest` +2（`broadcastByTenantScope` 逐域渲染与 null 渲染跳过）。
+
+### 7.12 复核 Low 项收口（2027-01-02）
+
+承接 §7.11 与 v1.0.9 节「仍留待后续（Low）」的两项：
+
+- **离线报警统计域隔离**：`EdgeAiTrigger` 检测计数 / 最近检测时间改为按事件归属租户分桶，
+  `getDetectionStats()` 跟随 `TenantContext.getEffectiveTenantId()`、新增 `getDetectionStats(Integer tenantScope)`
+  显式域（全局域聚合全部含未归属 / `NO_ACCESS` 全零 / 租户域仅本租户）；`OfflineAlarmCache` 驱逐计数新增
+  按被驱逐事件归属分桶，`evictedCount(Integer)` 与 `getCacheStats(scope)` 按域返回（全局域仍是进程总账）。
+  `/edge-ai/stats`、`/cache-stats` 响应字段不变。
+- **WS 逐域渲染侧信道**：Mesh / CellTower（租户域无可见事件）与 DisasterComm（租户域无可见簇 / QoS 队列）
+  渲染器返回 `null` 不发帧；新增包内 `ScopedVersion`（`api/pusher/ScopedVersion.java`）为每个租户域维护
+  「可见内容指纹 → 域内版本号」，Mesh / CellTower / SatLink 的租户域帧不再带全局 `version`
+  （全局域仍用服务全局版本）；SatLink 另按域指纹去重，公共链路 / 策略不变而仅他租户路由决策变化时
+  不向本域发帧。`MeshTopologyPusher` / `CellTowerPusher` 快照按 sysid 排序保证指纹稳定。
+- **测试**：`OfflineAlarmTenantIsolationTest` +3（边缘 AI 统计分桶 / 驱逐计数分桶 / 控制器端点按请求租户返回）、
+  `PusherTenantScopeTest` +1（SatLink 域内版本与按域去重）并更新既有断言（租户域无可见内容 → `null`）。
+- **未改**：`/mesh/topology`、`/celltowers` 等 REST 读面本就是 ADMIN-only 全网视图，`version` 仍为全局计数；
+  其他公共基础设施 pusher（Hardware / Obstacle / Terrain / EmergencyOrch 等）不受影响。
