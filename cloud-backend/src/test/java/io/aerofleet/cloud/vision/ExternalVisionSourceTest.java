@@ -216,4 +216,16 @@ class ExternalVisionSourceTest {
         assertThat(newSource(endpoint).detectChecked(shot(), pose(), null).ok()).isFalse();
         assertThat(newSource("").detectChecked(shot(), pose(), new byte[]{1}).ok()).isFalse();
     }
+
+    @Test
+    @DisplayName("响应体超过 1 MiB 上限 → ok=false 且不解析（防超大响应拖垮进程）")
+    void oversizedResponseRejected() {
+        bodyRef.set(" ".repeat(ExternalVisionSource.MAX_RESPONSE_BYTES + 1));
+
+        ExternalVisionSource.DetectResult res =
+                newSource(endpoint).detectChecked(shot(), pose(), new byte[]{1});
+
+        assertThat(res.ok()).isFalse();
+        assertThat(res.detections()).isEmpty();
+    }
 }

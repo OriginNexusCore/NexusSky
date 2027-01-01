@@ -8,10 +8,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,7 +31,7 @@ import java.util.List;
  *   <li>响应：200 + JSON 数组 [{kind, confidence(0..1), u(px), v(px)}]，
  *       坐标相对该 JPEG（640×360）</li>
  * </ul>
- * 失败语义（spec N1）：非 200 / 超时 / 非法 JSON / 单条字段非法 → WARN 并丢弃，
+ * 失败语义（spec N1）：非 200 / 超时 / 非法 JSON / 单条字段非法 / 响应体超过上限 → WARN 并丢弃，
  * 返回已解析部分（全部失败返回空列表），不向调用方抛异常。
  * <p>
  * 调用方需要区分「推理失败」与「推理成功但零检出」时用 {@link #detectChecked}：
@@ -49,6 +51,12 @@ public class ExternalVisionSource implements VisionSource {
     private static final int JPEG_W = 640;
     private static final int JPEG_H = 360;
 
+    /**
+     * 响应体上限（1 MiB）。正常检测结果（每条约 80 字节）远小于此；推理服务异常或
+     * 被攻陷时返回超大响应，不能无上限读进内存把后端拖垮（信任边界加固）。
+     */
+    static final int MAX_RESPONSE_BYTES = 1_048_576;
+
     private final String endpoint;
     private final long timeoutMs;
     private final HttpClient http;
@@ -62,6 +70,9 @@ public class ExternalVisionSource implements VisionSource {
         if (this.endpoint.isEmpty()) {
             log.warn("aerofleet.vision.source=external but endpoint is empty — "
                     + "detect() will return empty results (check N2)");
+        } else if (!this.endpoint.regionMatches(true, 0, "https://", 0, 8)) {
+            log.warn("aerofleet.vision.external.endpoint is not HTTPS — "
+                    + "推理帧与检测结果将明文传输，仅建议用于本机或可信内网");
         }
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(2))
@@ -108,13 +119,23 @@ public class ExternalVisionSource implements VisionSource {
                     .header("Content-Type", "image/jpeg")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(jpeg))
                     .build();
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() != 200) {
-                log.warn("external inference {} -> HTTP {}", endpoint, resp.statusCode());
-                return DetectResult.failed();
+            HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream in = resp.body()) {
+                if (resp.statusCode() != 200) {
+                    log.warn("external inference {} -> HTTP {}", endpoint, resp.statusCode());
+                    return DetectResult.failed();
+                }
+                // 最多读 MAX+1 字节：多出的 1 字节足以判定"超限"，不把超大响应读进内存。
+                byte[] raw = in.readNBytes(MAX_RESPONSE_BYTES + 1);
+                if (raw.length > MAX_RESPONSE_BYTES) {
+                    log.warn("external inference response too large (> {} bytes), rejected",
+                            MAX_RESPONSE_BYTES);
+                    return DetectResult.failed();
+                }
+                List<VisionDetection> parsed =
+                        parseDetections(new String(raw, StandardCharsets.UTF_8));
+                return parsed == null ? DetectResult.failed() : DetectResult.ok(parsed);
             }
-            List<VisionDetection> parsed = parseDetections(resp.body());
-            return parsed == null ? DetectResult.failed() : DetectResult.ok(parsed);
         } catch (Exception e) {
             log.warn("external inference failed (frame {}): {}",
                     shot == null ? -1 : shot.frameSeq(), e.getMessage());
