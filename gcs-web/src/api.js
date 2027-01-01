@@ -1201,6 +1201,23 @@ export const api = {
   createEmergencyRole: (body) => jsonFetch(`${SCENARIO_BASE}/emergency-node-roles`, scenarioBody(body)),
   updateEmergencyRole: (id, body) => jsonFetch(scenarioPath('emergency-node-roles', id), scenarioPut(body)),
   deleteEmergencyRole: (id) => jsonFetch(scenarioPath('emergency-node-roles', id), { method: 'DELETE' }),
+
+  // ---- 评测 / RID / 运营报表 / 航线模板（裸 fetch 收编）----
+  // 面板原先直接 fetch：绕过 jsonFetch 的 auth / 超时 / 401 刷新 / 全局错误事件。
+  getCvEvalMetrics: (source) => {
+    const qs = source ? `?source=${encodeURIComponent(source)}` : ''
+    return jsonFetch(`/api/v1/cv-eval/metrics${qs}`)
+  },
+  resetCvEval: () => jsonFetch('/api/v1/cv-eval/reset', { method: 'POST' }),
+  getRidStatus: () => jsonFetch('/api/v1/rid/status'),
+  getOperationsReport: ({ from, to, groupBy }) =>
+    jsonFetch(`/api/v1/operations/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&groupBy=${encodeURIComponent(groupBy)}`),
+  generateRouteTemplate: (payload) =>
+    jsonFetch('/api/v1/route-templates/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 }
 
 // ---- Dock (机巢管控 F2) ----

@@ -11,9 +11,40 @@ import { getAuthToken } from '../src/api.js'
  * 所以这些形状完全没人钉。这里用 fetch 桩把真实发出的 body 抓下来逐键断言。
  */
 
-vi.mock('../src/api.js', () => ({
-  getAuthToken: vi.fn(() => null),
-}))
+const mocks = vi.hoisted(() => {
+  const token = vi.fn(() => null)
+  const authHeaders = (extra = {}) => {
+    const t = token()
+    return t ? { Authorization: `Bearer ${t}`, ...extra } : { ...extra }
+  }
+  // 与真实 api.jsonFetch 同语义：解析 JSON、非 2xx 抛带 status 的错误、返回 body。
+  const jsonCall = async (url, opts) => {
+    const res = await fetch(url, opts)
+    let body = null
+    try { body = await res.json() } catch { body = null }
+    if (!res.ok) {
+      const err = new Error((body && (body.error || body.result || body.message)) || `HTTP ${res.status}`)
+      err.status = res.status
+      throw err
+    }
+    return body
+  }
+  const postJson = (url, payload) => jsonCall(url, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  })
+  return {
+    token,
+    api: {
+      generateRouteTemplate: (body) => postJson('/api/v1/route-templates/generate', body),
+      uploadMission: (sysid, items) => postJson(`/api/v1/drones/${sysid}/mission`, { items }),
+      sendCommand: (sysid, type, alt) => postJson(`/api/v1/drones/${sysid}/commands`, { type, alt }),
+    },
+  }
+})
+
+vi.mock('../src/api.js', () => ({ getAuthToken: mocks.token, api: mocks.api }))
 
 const GEO = '[[22.5908,113.9345],[22.5909,113.9345]]'
 

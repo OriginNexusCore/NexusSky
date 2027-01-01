@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { clickableProps } from './common/a11y'
-import { getAuthToken } from '../api.js'
+import { api } from '../api.js'
 import AdminOnlyNotice from './AdminOnlyNotice.jsx'
 
 const POLL_MS = 2000
@@ -82,18 +82,8 @@ export default function RidPanel() {
 
   const fetchRidStatus = useCallback(async () => {
     try {
-      const token = getAuthToken()
-      const res = await fetch('/api/v1/rid/status', {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-      })
-      if (!res.ok) {
-        // 带上 status：403 是"仅 ADMIN"（权限），不是普通取数失败。
-        const err = new Error(`HTTP ${res.status}`)
-        err.status = res.status
-        throw err
-      }
-      const data = await res.json()
-      setRidList(data.snapshots || data || [])
+      const data = await api.getRidStatus()
+      setRidList((data && data.snapshots) || data || [])
       setForbidden(false)
       setError(null)
     } catch (e) {

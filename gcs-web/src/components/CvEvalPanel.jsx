@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { getAuthToken } from '../api.js'
+import { api } from '../api.js'
 import { fmtPct, fmtMs, gradeColor } from '../utils/format'
 
 const POLL_MS = 2000
@@ -27,13 +27,8 @@ export default function CvEvalPanel() {
 
   const fetchMetrics = useCallback(async (src) => {
     try {
-      const token = getAuthToken()
-      const url = src ? `/api/v1/cv-eval/metrics?source=${encodeURIComponent(src)}` : '/api/v1/cv-eval/metrics'
-      const res = await fetch(url, {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-      })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      setMetrics(await res.json())
+      const data = await api.getCvEvalMetrics(src)
+      setMetrics(data)
       setError(null)
     } catch (e) {
       setError(e.message || '获取评测指标失败')
@@ -49,11 +44,7 @@ export default function CvEvalPanel() {
 
   const reset = async () => {
     try {
-      const token = getAuthToken()
-      await fetch('/api/v1/cv-eval/reset', {
-        method: 'POST',
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-      })
+      await api.resetCvEval()
       fetchMetrics(sourceRef.current)
     } catch (e) {
       setError(e.message || '重置失败')

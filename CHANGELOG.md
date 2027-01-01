@@ -139,6 +139,14 @@ Release v1.0.8（附件 6 个：jar / sources / javadoc / whl / tar.gz / sbom.cd
 - 核验澄清：mavlink-core 单测 545 与 README 一致（surefire 实测 + `check-test-count-docs.py` 门禁通过）；`docs/project-review-2026-12-20.md` 的「CI 44 个 check」是 12-26 当时口径（含 PR 事件检查），当前 master commit check-runs 43、PR 45（含 Trivy/CodeQL 伞形 check-run）、分支保护 required 41。
 - 无测试改动（Java / 前端用例数不变）。
 
+### fix(web) — 最后 4 个面板裸 fetch 收编到统一 API 层
+
+- `CvEvalPanel` / `RidPanel` / `OpsReportPanel` / `RouteTemplatePanel` 原先直接 `fetch`（手动拼 Authorization，绕过 `jsonFetch` 的超时、401 刷新与全局错误事件）；#502 已收编 Roc/Sensing 两处，本批收完剩余 4 处：
+  - `api.js` 新增 `getCvEvalMetrics` / `resetCvEval` / `getRidStatus` / `getOperationsReport` / `generateRouteTemplate`；`RouteTemplatePanel` 的两阶段下发改用既有 `api.uploadMission` / `api.sendCommand`。
+  - 行为保持：CvEval 轮询/重置、RID 403→「需要管理员权限」占位、OpsReport 的 groupBy/days、RouteTemplate 四模板请求体与错误文案（含状态码）均保留；OpsReport 另加响应形状守卫（非对象/缺 `summary` → 「报表响应格式异常」而非渲染期 TypeError）。
+  - 测试：`adminOnlyViews403.test.jsx` 的 RID 三条从 `fetch` 桩改为 `api.getRidStatus` mock（403/500/200）；`routeTemplatePanel.test.jsx` 的 api mock 补 `api` 方法转发 fetch（Authorization/Content-Type 断言不变）。
+- 无测试计数改动（Java 6920 / cloud-backend 4621 / 前端 728 不变）。
+
 ## [1.0.9] — 安全复核补修（Mesh / CellTower / SatLink WS）+ 发布 SBOM 修复 + CHANGELOG 归档
 
 2026-12-30。发布基点：`7e186ac0`（2026-12-30 推送 `origin/master`）。判定口径：v1.0.8..v1.0.9 =

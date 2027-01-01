@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     getMeshLinks: vi.fn(),
     getCellTowers: vi.fn(),
     getCellTowerHandovers: vi.fn(),
+    getRidStatus: vi.fn(),
   },
   getAuthToken: vi.fn(() => 'test-token'),
 }))
@@ -48,6 +49,7 @@ beforeEach(() => {
   mocks.api.getMeshLinks.mockReset()
   mocks.api.getCellTowers.mockReset()
   mocks.api.getCellTowerHandovers.mockReset()
+  mocks.api.getRidStatus.mockReset()
 })
 
 afterEach(() => {
@@ -111,15 +113,15 @@ describe('基站：403 → 权限占位', () => {
 })
 
 describe('RID 状态：403 → 权限占位', () => {
-  it('fetch 返回 403 时显示占位而不是 "HTTP 403"', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 }))
+  it('api 返回 403 时显示占位而不是 "HTTP 403"', async () => {
+    mocks.api.getRidStatus.mockRejectedValue(httpErr(403))
     render(<RidPanel />)
     await expectNotice('RID 运行识别状态')
     expect(screen.queryByText(/HTTP 403/)).toBeNull()
   })
 
-  it('fetch 返回 500 时仍显示原始错误', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500 }))
+  it('api 返回 500 时仍显示原始错误', async () => {
+    mocks.api.getRidStatus.mockRejectedValue(httpErr(500))
     render(<RidPanel />)
     await waitFor(() => {
       expect(screen.queryByTestId('admin-only-notice')).toBeNull()
@@ -128,11 +130,7 @@ describe('RID 状态：403 → 权限占位', () => {
   })
 
   it('200 时不显示占位', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ snapshots: [] }),
-    }))
+    mocks.api.getRidStatus.mockResolvedValue({ snapshots: [] })
     render(<RidPanel />)
     await waitFor(() => {
       expect(screen.queryByTestId('admin-only-notice')).toBeNull()
