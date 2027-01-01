@@ -5,7 +5,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.util.List;
+import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -159,5 +161,20 @@ class GeofenceInterceptRestrictionTest {
         assertThat(verdict.getDenyReason())
                 .isEqualTo(InterceptVerdict.DenyReason.IN_KEEP_OUT_ZONE);
         assertThat(verdict.getZoneInfo().zoneId()).isEqualTo(20);
+    }
+
+    @Test
+    @DisplayName("staging/prod profile 钉扎：限飞区数据不可用时必须 fail-closed（不得静默放行）")
+    void stagingAndProdProfilesFailClosedOnUnavailableRestrictionData() throws Exception {
+        for (String profile : new String[]{"application-staging.properties", "application-prod.properties"}) {
+            Properties props = new Properties();
+            try (InputStream in = getClass().getClassLoader().getResourceAsStream(profile)) {
+                assertThat(in).as("classpath 上找不到 %s", profile).isNotNull();
+                props.load(in);
+            }
+            assertThat(props.getProperty("aerofleet.geofence.restriction.intercept-fail-closed"))
+                    .as("%s 的 intercept-fail-closed", profile)
+                    .isEqualTo("true");
+        }
     }
 }

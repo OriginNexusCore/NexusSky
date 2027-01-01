@@ -757,10 +757,10 @@ NexusSky/
 | `orchestration-core` | 126 |
 | `drone-sim` | 1388 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4622 |
+| `cloud-backend` | 4623 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6921** |
+| **总计** | **6922** |
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写
 3230），根因不是"忘了改"而是没有任何信号会变红：加测试不会让文档过期这件事变红。

@@ -17,6 +17,11 @@
 
 ## [Unreleased]
 
+### fix(security) — staging/prod 限飞区命令拦截默认 fail-closed
+
+- 审计 P0（geofence fail-closed 可选/默认 fail-open）：`aerofleet.geofence.restriction.intercept-fail-closed` 基础配置默认 false（dev/test 保留 fail-open 以便无数据源演练）；**staging 与 prod profile 显式设为 true** —— 限飞区数据加载失败/为空时拒绝 ARM/TAKEOFF（DENY `NO_RESTRICTION_DATA`），不再静默放行。默认 `source-type=MOCK` 内置 3 个区域不会触发；接入真实 LOCAL_FILE/HTTP 数据源后数据缺失即拒发命令。
+- 测试：`GeofenceInterceptRestrictionTest` +1（读 `application-staging.properties`/`application-prod.properties` 断言该键为 true，删行即红），8/8；连带 `GeofenceInterceptServiceTest` 10/10、`ProfileHealthConsistencyTest` 3/3 通过。全仓 Java 计数 6921→6922、cloud-backend 4622→4623（`gen-doc-counts.py` 订正 10 文件 22 处）。
+
 ### fix(security) — ExternalVisionSource 信任边界加固：响应体 1 MiB 上限 + 非 HTTPS 告警
 
 - 审计 P1（external vision 信任边界）：外部推理响应原用 `BodyHandlers.ofString()` 无上限读入内存，异常/被攻陷的推理服务可返回超大响应把后端拖垮 → 改 `BodyHandlers.ofInputStream()`，最多读 `MAX_RESPONSE_BYTES + 1`（1 MiB），超限按推理失败处理（`detectChecked ok=false`，CaptureService 回退投影源并标 `truth(fallback)`）；非 200 不读 body 直接失败。
