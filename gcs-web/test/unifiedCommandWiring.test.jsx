@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import UnifiedCommandPanel from '../src/components/UnifiedCommandPanel.jsx'
+import { Gauge, OrchestrationTimeline, BottomDashboard, AirGroundSituationPanel, LinkageLogs } from '../src/components/UnifiedCommandSections.jsx'
 import { emergencyOrch, disaster, listSurveillanceEvents, listSurveillanceDevices, getAirGroundSituation } from '../src/api.js'
 
 /**
@@ -422,5 +423,34 @@ describe('空地态势三列必须读后端真实键名（#104 之后的键漂�
     await waitFor(() => expect(screen.getByText('UAV-9')).toBeTruthy())
     // offline 且 batteryKnown=false：面板显示离线，而不是把"没上报"读成"电量 0%"
     expect(screen.getByText('OFFLINE')).toBeTruthy()
+  })
+})
+
+describe('拆分出的展示子组件（UnifiedCommandSections 第一批）', () => {
+  it('纯展示子组件对空输入/正常输入渲染稳定', () => {
+    const { container: gauge } = render(<Gauge value={50} label="覆盖率" color="var(--ok)" />)
+    expect(gauge.textContent).toContain('50%')
+
+    // activePlan=null / airGroundSituation=null / linkageLogs=[] 时都不渲染（与原内联条件一致）
+    const { container: timeline } = render(
+      <OrchestrationTimeline activePlan={null} getPhaseStatus={() => 'pending'} />)
+    expect(timeline.childElementCount).toBe(0)
+    const { container: situation } = render(<AirGroundSituationPanel airGroundSituation={null} />)
+    expect(situation.childElementCount).toBe(0)
+    const { container: logs } = render(<LinkageLogs linkageLogs={[]} />)
+    expect(logs.childElementCount).toBe(0)
+
+    const { container: bottom } = render(
+      <BottomDashboard
+        coveragePct={80}
+        connectivityPct={null}
+        connectivityRate={60}
+        recoveryRate={0}
+        groupedTasks={[]}
+        survDevices={[]}
+        drones={[]}
+      />)
+    expect(bottom.textContent).toContain('暂无任务')
+    expect(bottom.textContent).toContain('视频融合区')
   })
 })

@@ -953,7 +953,7 @@ NexusSky/
   `CaptureService` 第 2 步——把 truth HTTP 的目标清单换成模型输出
   （u,v,kind 三元组），解算/比对/跟踪链路零改动。骨架阶段这一简化让
   端到端闭环可全量回归，代价是没有误检/漏检的真实分布。
-- **前端测试覆盖 728 例**（vitest 5.0.3，2026-10-01 首批 + 2026-10-02 诚实化轮 +
+- **前端测试覆盖 729 例**（vitest 5.0.3，2026-10-01 首批 + 2026-10-02 诚实化轮 +
   2026-10-04 并入第二批组件逻辑测试 + M13 孪生同步消费 9 例 + 2026-10-05 M11
   决策三帧消费 13 例 + 2026-10-06 M10/4a 六帧消费 41 例（归一化 33 + 完备性守卫 8）+
   2026-10-24 补 `RocPanel` 席位选择与 `FormationPanel` 半坐标渲染 5 例 +
@@ -968,14 +968,15 @@ NexusSky/
   登录失败提示 3 例 + `HealthPanel` 维护记录契约 6 例 + 登录接口 401 1 例 +
   2026-12-21 表单契约 10 例（`formContracts`：雷达配置 / 喷洒任务与状态卡 / 态势标绘）+
    2026-12-24 全局基础设施视图 403 占位 9 例（`adminOnlyViews403`）+
-   2026-12-31 `useUI` 首次默认工作台为调度（`fleetops`）1 例；
+   2026-12-31 `useUI` 首次默认工作台为调度（`fleetops`）1 例 +
+   2027-01-02 `UnifiedCommandPanel` 拆分展示子组件 1 例；
   `npm run test:ci` 实测
-  728/728，64 个测试文件，分布在 `gcs-web/test/`（62）与 `gcs-web/src/`（2）两处）：
+  729/729，64 个测试文件，分布在 `gcs-web/test/`（62）与 `gcs-web/src/`（2）两处）：
   `npm run test` 已在 CI 的 GCS Web job 门禁。
   **该数字已纳入 `scripts/check-test-count-docs.py` 的门禁**（2026-10-06 补，见下文
   「前端计数门禁」）——此前只有 Java surefire 受门禁约束，所以本行长期停留在 168
   而加测试不会让任何东西变红。
-  选的是**已确认缺陷**加相关契约，不是全量覆盖——66 个 `.jsx` 组件里 **2 个零测试**
+  选的是**已确认缺陷**加相关契约，不是全量覆盖——67 个 `.jsx` 组件里 **2 个零测试**
   （含 `common/useConfirm.jsx` / `common/usePrompt.jsx` 两个弹窗 hook 模块；useConfirm 由
   Telemetry/Joystick 面板测试间接覆盖，usePrompt 暂无直测）
   （口径由 `check-test-count-docs.py` 的 `measure_components` 机器核对：组件＝`src/**/*.jsx`

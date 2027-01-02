@@ -19,6 +19,25 @@ import {
   triggerReconFromAlarm,
   triggerPtzTracking,
 } from '../api.js'
+import {
+  SCENARIO_TYPE_FALLBACK,
+  PHASES,
+  TERMINAL_STATUS,
+  DRONE_STATUS_COLOR,
+  ONLINE_COLOR,
+  PTZ_BUTTONS,
+  PTZ_ZOOM,
+  eventDedupKey,
+  cardStyle,
+  labelStyle,
+  miniBtnStyle,
+} from '../utils/unifiedCommandModel.js'
+import {
+  OrchestrationTimeline,
+  BottomDashboard,
+  AirGroundSituationPanel,
+  LinkageLogs,
+} from './UnifiedCommandSections.jsx'
 
 // 空地一体化应急指挥面板（UnifiedCommandPanel）
 // 整合安防监控 + 应急编排 + 灾害通信 + 报警联动 + Mesh 拓扑为一个统一指挥视图
@@ -29,119 +48,7 @@ import {
 
 const POLL_MS = 3000
 
-// 场景预设类型
-// 场景类型兜底清单：只在 GET /scenarios 拉取失败时用。
-// type 必须是**后端的 int**（0..3）—— POST /scenarios/{type}/start 的
-// @PathVariable("type") 是 int，传字符串会被 Spring 判为类型不匹配直接 400。
-// 正常路径下这个常量不参与：选择器由 scenarios（后端真值）驱动。
-const SCENARIO_TYPE_FALLBACK = [
-  { type: 0, name: '地震' },
-  { type: 1, name: '泥石流' },
-  { type: 2, name: '火灾' },
-  { type: 3, name: '自定义' },
-]
-
-// 编排阶段（六阶段流程）
-const PHASES = [
-  { key: 'survey', label: '测绘' },
-  { key: 'plan', label: '规划' },
-  { key: 'deploy', label: '部署' },
-  { key: 'service', label: '服务' },
-  { key: 'selfheal', label: '自愈' },
-  { key: 'verify', label: '验证' },
-]
-
-// 阶段状态 → 颜色
-const PHASE_STATUS_COLOR = {
-  done: 'var(--ok)',
-  running: 'var(--cyan)',
-  pending: 'var(--dim)',
-  failed: 'var(--crit)',
-  skipped: 'var(--dim)',
-}
-
-// 编排终态
-const TERMINAL_STATUS = new Set([
-  'COMPLETED', 'DONE', 'ABORTED', 'FAILED', 'ERROR',
-])
-
-// 无人机状态 → 颜色
-const DRONE_STATUS_COLOR = {
-  ONLINE: 'var(--ok)',
-  IDLE: 'var(--cyan)',
-  BUSY: 'var(--gold)',
-  LOW_BATTERY: 'var(--warn)',
-  OFFLINE: 'var(--dim)',
-  DAMAGED: 'var(--crit)',
-  LOST: 'var(--crit)',
-}
-
-// 优先级/严重度元数据与规范化：见 utils/statusMeta（与 EmergencyOrchPanel、AlarmPanel 共用单一实现）
-
-// 安防设备在线状态 → 颜色
-const ONLINE_COLOR = {
-  online: 'var(--ok)',
-  offline: 'var(--dim)',
-  error: 'var(--crit)',
-}
-
-// PTZ 控制按钮
-const PTZ_BUTTONS = [
-  { cmd: 'up', label: '▲', title: '上' },
-  { cmd: 'left', label: '◀', title: '左' },
-  { cmd: 'stop', label: '■', title: '停止' },
-  { cmd: 'right', label: '▶', title: '右' },
-  { cmd: 'down', label: '▼', title: '下' },
-]
-
-const PTZ_ZOOM = [
-  { cmd: 'zoomIn', label: '＋', title: '放大' },
-  { cmd: 'zoomOut', label: '－', title: '缩小' },
-]
-
-// 圆环仪表盘组件
-function Gauge({ value, label, color, size = 72 }) {
-  const pct = Math.max(0, Math.min(100, Number(value) || 0))
-  const r = size / 2 - 6
-  const c = 2 * Math.PI * r
-  const offset = c * (1 - pct / 100)
-  const cx = size / 2
-  return (
-    <div style={{ textAlign: 'center', minWidth: size + 8 }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle cx={cx} cy={cx} r={r} fill="none" stroke="var(--line-2)" strokeWidth="4" />
-        <circle
-          cx={cx} cy={cx} r={r} fill="none" stroke={color} strokeWidth="4"
-          strokeDasharray={c} strokeDashoffset={offset}
-          transform={`rotate(-90 ${cx} ${cx})`} strokeLinecap="round"
-          style={{ transition: 'stroke-dashoffset 0.4s ease' }}
-        />
-        <text
-          x={cx} y={cx + 4} textAnchor="middle" fontSize="12" fontWeight="bold"
-          fill="var(--text)" fontFamily="var(--mono)"
-        >
-          {pct.toFixed(0)}%
-        </text>
-      </svg>
-      <div style={{ fontSize: 9, color: 'var(--dim-2)', marginTop: 1 }}>{label}</div>
-    </div>
-  )
-}
-
-// 事件去重 key
-function eventDedupKey(e) {
-  if (e.id) return e.id
-  const eventId = e.eventId || ''
-  const ts = e.ts != null ? e.ts : (e.timestamp != null ? e.timestamp : '')
-  if (eventId || ts) return eventId + '|' + ts
-  const desc = e.description || e.message || e.title || ''
-  const type = e.type || e.alarmType || ''
-  const source = e.source || e.sourceType || ''
-  const sev = e.severity || ''
-  const composite = desc + '|' + type + '|' + source + '|' + sev
-  if (composite === '|||') return null
-  return 'cmp:' + composite
-}
+// ===== 常量 / 样式 / 纯函数见 utils/unifiedCommandModel.js；展示子组件见 UnifiedCommandSections.jsx =====
 
 export default function UnifiedCommandPanel() {
   // ===== 安防设备状态 =====
@@ -1391,304 +1298,24 @@ export default function UnifiedCommandPanel() {
       </div>
 
       {/* ===== 编排进度时间线 ===== */}
-      {activePlan && (
-        <div style={{ ...cardStyle, padding: 8 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={labelStyle}>编排进度 · 计划 {activePlan.planId} · 状态 {activePlan.status || '--'}</span>
-          </div>
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            marginTop: 6, position: 'relative',
-          }}>
-            <div style={{
-              position: 'absolute', top: 12, left: '4%', right: '4%',
-              height: 2, background: 'var(--line-2)', zIndex: 0,
-            }} />
-            {PHASES.map((phase, i) => {
-              const status = getPhaseStatus(phase.key)
-              const color = PHASE_STATUS_COLOR[status] || 'var(--dim)'
-              return (
-                <div key={phase.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 1, flex: 1 }}>
-                  <div style={{
-                    width: 24, height: 24, borderRadius: '50%',
-                    border: `2px solid ${color}`,
-                    background: status === 'done' ? color : 'var(--bg-1)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 10, fontWeight: 'bold', color: status === 'done' ? 'var(--bg-1)' : color,
-                    fontFamily: 'var(--mono)',
-                    boxShadow: status === 'running' ? `0 0 6px ${color}` : 'none',
-                  }}>
-                    {status === 'done' ? '✓' : i + 1}
-                  </div>
-                  <div style={{ fontSize: 9, color, marginTop: 2, whiteSpace: 'nowrap' }}>
-                    {phase.label}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
+      <OrchestrationTimeline activePlan={activePlan} getPhaseStatus={getPhaseStatus} />
 
       {/* ===== 底部：仪表盘 + 优先级任务队列 + 视频融合区 ===== */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'auto 1fr 1fr',
-        gap: 8,
-      }}>
-        {/* 仪表盘区 */}
-        <div style={{ ...cardStyle, padding: 8, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'center' }}>
-          <Gauge value={coveragePct} label="覆盖率" color="var(--ok)" size={64} />
-          <Gauge value={connectivityPct ?? connectivityRate} label="连通率" color="var(--cyan)" size={64} />
-          <Gauge value={recoveryRate} label="恢复率" color={recoveryRate >= 80 ? 'var(--ok)' : recoveryRate >= 50 ? 'var(--warn)' : 'var(--crit)'} size={64} />
-        </div>
-
-        {/* 优先级任务队列 */}
-        <div style={{ ...cardStyle, padding: 6 }}>
-          <div style={labelStyle}>优先级任务队列</div>
-          {groupedTasks.length === 0 ? (
-            <div className="empty-hint">暂无任务</div>
-          ) : (
-            <div style={{ maxHeight: 100, overflowY: 'auto' }}>
-              {groupedTasks.map(([priority, tasks]) => {
-                const meta = PRIORITY_META[priority] || PRIORITY_META.P3
-                return (
-                  <div key={priority} style={{ marginBottom: 4 }}>
-                    <div style={{
-                      fontSize: 9, color: meta.color, fontWeight: 'bold', marginBottom: 2,
-                      display: 'flex', justifyContent: 'space-between',
-                    }}>
-                      <span>{meta.label}</span>
-                      <span style={{ color: 'var(--dim-2)' }}>{tasks.length} 个任务</span>
-                    </div>
-                    {tasks.slice(0, 3).map((t, i) => (
-                      <div key={t.id || t.taskId || i} style={{
-                        fontSize: 9, color: 'var(--dim)', padding: '2px 4px',
-                        borderBottom: '1px solid var(--line-2)',
-                        display: 'flex', justifyContent: 'space-between',
-                      }}>
-                        <span>{t.name || t.description || t.type || '--'}</span>
-                        <span style={{ color: 'var(--cyan)' }}>{t.status || t.state || '--'}</span>
-                      </div>
-                    ))}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* 视频融合区 */}
-        <div style={{ ...cardStyle, padding: 6 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={labelStyle}>视频融合区</span>
-            <span style={{ fontSize: 9, color: 'var(--dim-2)' }}>
-              安防 4 分屏 + 无人机航拍 2 分屏
-            </span>
-          </div>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr 1fr',
-            gridTemplateRows: '1fr 1fr',
-            gap: 2,
-            marginTop: 4,
-            minHeight: 80,
-            background: '#000',
-            borderRadius: 3,
-            padding: 2,
-          }}>
-            {/* 安防视频 4 分屏（左侧 2x2） */}
-            {survDevices.filter((d) => d.status === 'online').slice(0, 4).map((d, i) => (
-              <div key={`v-surv-${d.id}`} style={{
-                gridColumn: `${i % 2 + 1}`,
-                gridRow: `${Math.floor(i / 2) + 1}`,
-                background: '#0a0e1a',
-                border: '1px solid var(--line-2)',
-                borderRadius: 2,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 8, color: 'var(--dim-2)',
-                overflow: 'hidden',
-              }}>
-                <span style={{ color: 'var(--ok)', fontSize: 8 }}>●</span>
-                <span style={{ marginLeft: 2 }}>{d.name || d.id}</span>
-              </div>
-            ))}
-            {/* 无人机航拍 2 分屏（右侧 1x2） */}
-            {drones.filter((d) => d.online).slice(0, 2).map((d, i) => (
-              <div key={`v-drone-${d.sysid || i}`} style={{
-                gridColumn: `${5 + i}`,
-                gridRow: '1 / span 2',
-                background: '#0a0e1a',
-                border: '1px solid var(--cyan)',
-                borderRadius: 2,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 8, color: 'var(--cyan)',
-                overflow: 'hidden',
-              }}>
-                <span>UAV-{d.sysid || i + 1}</span>
-              </div>
-            ))}
-            {/* 空位填充 */}
-            {survDevices.filter((d) => d.status === 'online').length < 4 &&
-              Array.from({ length: 4 - survDevices.filter((d) => d.status === 'online').length }).map((_, i) => (
-                <div key={`v-empty-surv-${i}`} style={{
-                  gridColumn: `${(survDevices.filter((d) => d.status === 'online').length % 2) + i % 2 + 1}`,
-                  gridRow: `${Math.floor((survDevices.filter((d) => d.status === 'online').length + i) / 2) + 1}`,
-                  background: '#0a0e1a',
-                  border: '1px solid var(--line-2)',
-                  borderRadius: 2,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 8, color: 'var(--dim-2)',
-                }}>
-                  空位
-                </div>
-              ))
-            }
-            {drones.filter((d) => d.online).length < 2 &&
-              Array.from({ length: 2 - drones.filter((d) => d.online).length }).map((_, i) => (
-                <div key={`v-empty-drone-${i}`} style={{
-                  gridColumn: `${5 + drones.filter((d) => d.online).length + i}`,
-                  gridRow: '1 / span 2',
-                  background: '#0a0e1a',
-                  border: '1px solid var(--line-2)',
-                  borderRadius: 2,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 8, color: 'var(--dim-2)',
-                }}>
-                  空位
-                </div>
-              ))
-            }
-          </div>
-        </div>
-      </div>
+      <BottomDashboard
+        coveragePct={coveragePct}
+        connectivityPct={connectivityPct}
+        connectivityRate={connectivityRate}
+        recoveryRate={recoveryRate}
+        groupedTasks={groupedTasks}
+        survDevices={survDevices}
+        drones={drones}
+      />
 
       {/* ===== 空地态势融合数据展示 ===== */}
-      {airGroundSituation && (
-        <div style={{ ...cardStyle, padding: 8 }}>
-          <div style={labelStyle}>空地协同态势</div>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr',
-            gap: 8,
-            marginTop: 4,
-          }}>
-            {/* 地面人员/设备位置 */}
-            <div>
-              <div style={{ fontSize: 9, color: 'var(--ok)', fontWeight: 'bold', marginBottom: 2 }}>地面单位</div>
-              {(airGroundSituation.surveillanceDevices || airGroundSituation.groundUnits || airGroundSituation.groundPersonnel || []).length === 0 ? (
-                <div className="empty-hint">暂无地面单位</div>
-              ) : (
-                (airGroundSituation.surveillanceDevices || airGroundSituation.groundUnits || airGroundSituation.groundPersonnel || []).slice(0, 5).map((u, i) => (
-                  <div key={u.id || i} style={{
-                    fontSize: 9, color: 'var(--dim)', padding: '2px 4px',
-                    borderBottom: '1px solid var(--line-2)',
-                    display: 'flex', justifyContent: 'space-between',
-                  }}>
-                    <span>{u.name || u.unitName || u.id || '--'}</span>
-                    <span style={{ color: u.status === 'active' || u.online ? 'var(--ok)' : 'var(--dim-2)' }}>
-                      {u.status || (u.online ? '在线' : '离线')}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* 空中无人机状态 */}
-            <div>
-              <div style={{ fontSize: 9, color: 'var(--cyan)', fontWeight: 'bold', marginBottom: 2 }}>空中单位</div>
-              {(airGroundSituation.droneStatuses || airGroundSituation.aerialUnits || airGroundSituation.drones || []).length === 0 ? (
-                <div className="empty-hint">暂无空中单位</div>
-              ) : (
-                (airGroundSituation.droneStatuses || airGroundSituation.aerialUnits || airGroundSituation.drones || []).slice(0, 5).map((u, i) => {
-                  const sysid = u.sysid || u.id || i
-                  const status = String(u.status || u.state || (u.online ? 'ONLINE' : 'OFFLINE')).toUpperCase()
-                  const statusColor = DRONE_STATUS_COLOR[status] || (u.online ? 'var(--ok)' : 'var(--dim)')
-                  return (
-                    <div key={sysid} style={{
-                      fontSize: 9, color: 'var(--dim)', padding: '2px 4px',
-                      borderBottom: '1px solid var(--line-2)',
-                      display: 'flex', justifyContent: 'space-between',
-                    }}>
-                      <span>UAV-{sysid}</span>
-                      <span style={{ color: statusColor }}>{status}</span>
-                    </div>
-                  )
-                })
-              )}
-            </div>
-
-            {/* 协同任务列表 */}
-            <div>
-              <div style={{ fontSize: 9, color: 'var(--warn)', fontWeight: 'bold', marginBottom: 2 }}>协同任务</div>
-              {(airGroundSituation.coordinationTasks || airGroundSituation.tasks || []).length === 0 ? (
-                <div className="empty-hint">暂无协同任务</div>
-              ) : (
-                (airGroundSituation.coordinationTasks || airGroundSituation.tasks || []).slice(0, 5).map((t, i) => (
-                  <div key={t.id || t.taskId || i} style={{
-                    fontSize: 9, color: 'var(--dim)', padding: '2px 4px',
-                    borderBottom: '1px solid var(--line-2)',
-                    display: 'flex', justifyContent: 'space-between',
-                  }}>
-                    <span>{t.name || t.description || t.type || '--'}</span>
-                    <span style={{ color: t.status === 'COMPLETED' || t.status === 'DONE' ? 'var(--ok)' : t.status === 'FAILED' ? 'var(--crit)' : 'var(--cyan)' }}>
-                      {t.status || t.state || '--'}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <AirGroundSituationPanel airGroundSituation={airGroundSituation} />
 
       {/* ===== 联动日志（最新 5 条） ===== */}
-      {linkageLogs.length > 0 && (
-        <div style={{ ...cardStyle, padding: 6 }}>
-          <div style={labelStyle}>联动日志（最新 5 条）</div>
-          <div style={{ maxHeight: 80, overflowY: 'auto' }}>
-            {linkageLogs.slice(0, 5).map((log, i) => (
-              <div key={log.id || i} style={{
-                fontSize: 9, color: 'var(--dim)', padding: '2px 4px',
-                borderBottom: '1px solid var(--line-2)',
-                display: 'flex', justifyContent: 'space-between', gap: 8,
-              }}>
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {log.eventDescription || log.message || log.alarmType || '--'}
-                </span>
-                <span style={{ color: 'var(--cyan)', flexShrink: 0 }}>{log.action || log.actionType || '--'}</span>
-                <span style={{ color: log.result === 'SUCCESS' || log.status === 'SUCCESS' ? 'var(--ok)' : log.result === 'FAILED' || log.status === 'FAILED' ? 'var(--crit)' : 'var(--warn)', flexShrink: 0 }}>
-                  {log.result || log.status || '--'}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <LinkageLogs linkageLogs={linkageLogs} />
     </div>
   )
-}
-
-// ===== 内联样式 =====
-const cardStyle = {
-  background: 'var(--bg-2)',
-  border: '1px solid var(--line-2)',
-  borderRadius: 4,
-  padding: '6px 10px',
-}
-
-const labelStyle = {
-  fontSize: 10,
-  color: 'var(--dim-2)',
-  marginBottom: 2,
-}
-
-const miniBtnStyle = {
-  fontSize: 10,
-  padding: '2px 8px',
-  cursor: 'pointer',
-  border: '1px solid var(--line-2)',
-  background: 'transparent',
-  color: 'var(--dim)',
-  borderRadius: 3,
 }

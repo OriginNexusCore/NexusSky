@@ -17,6 +17,14 @@
 
 ## [Unreleased]
 
+### refactor(web) — UnifiedCommandPanel 拆分第一批：常量/样式/纯函数 + 底部展示子组件外提
+
+- 回应 12-31 审计 P1「UnifiedCommandPanel 1694 行」：主文件 1694 → **1321** 行（-373），拆出两块：
+  - `utils/unifiedCommandModel.js`（110 行）：`SCENARIO_TYPE_FALLBACK` / `PHASES` / `PHASE_STATUS_COLOR` / `TERMINAL_STATUS` / `DRONE_STATUS_COLOR` / `ONLINE_COLOR` / `PTZ_BUTTONS` / `PTZ_ZOOM` / `eventDedupKey` 与 `cardStyle` / `labelStyle` / `miniBtnStyle`；纯数据与纯函数，无 React 依赖。
+  - `components/UnifiedCommandSections.jsx`（342 行）：`Gauge` / `OrchestrationTimeline` / `BottomDashboard`（仪表盘 + 优先级队列 + 视频融合区）/ `AirGroundSituationPanel` / `LinkageLogs`，全部纯展示（只接派生值/列表）。
+- 主组件的轮询 / SSE / 接线逻辑与所有 JSX 输出逐字未改；左/中/右三栏、一键应急响应区等留待后续批次。
+- 测试：`unifiedCommandWiring.test.jsx` +1（拆分展示子组件空输入/正常输入渲染稳定）；前端 728→729 例、`.jsx` 组件 66→67（新文件由测试 import，零测试仍 2）；`npm run lint` + 729/729 vitest + build 全过。
+
 ### fix(security) — 租户面复核 Low 项收口：离线报警统计域隔离 + WS 逐域空帧/全局版本侧信道
 
 2027-01-02 收口独立复核（v1.0.9 节「仍留待后续（Low）」）遗留的两项租户面信息泄露：
