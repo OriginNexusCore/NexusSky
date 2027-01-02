@@ -22,7 +22,7 @@
 - **真实卫星接入预留**：天通/铱星/星链三种卫星通信系统占位实现类，统一 SatelliteLink
   接口框架，为真实卫星硬件接入预留接口（P3）
 - **代码审查**：6 轮收敛性审查完成，累计修复 52 个问题（4C + 12M + 5m + 11P1 + 20 新增），
-  6926 单测全绿（Java surefire 实测；前端已有 728 例 vitest——api.js 会话/预算    档位/WS URL、组件逻辑、孪生同步换算与分桶、M11 决策三帧归一化；Playwright
+  6926 单测全绿（Java surefire 实测；前端已有 729 例 vitest——api.js 会话/预算    档位/WS URL、组件逻辑、孪生同步换算与分桶、M11 决策三帧归一化；Playwright
     真浏览器 E2E 4 例已于 2026-10-04 补齐，见 docs/devops-enhancement-plan.md CI7）
   > 第六轮（2026-10-02）明细见 CHANGELOG「Unreleased — 第六轮审查」。此前此处写
   > 「6 轮 / 32 问题 / 旧值 3230 单测」，其中 3230 已过期两年多、且第 6 轮在 CHANGELOG
