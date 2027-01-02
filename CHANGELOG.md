@@ -17,6 +17,17 @@
 
 ## [Unreleased]
 
+### feat(comm) — 蜂窝逐机链路质量遥测接入（CELLULAR_LINK_STATUS 30067）+ u32 时间戳新鲜度修复
+
+2027-01-02 收口复核 §18 最后一个仓内可做项「蜂窝逐机遥测帧仍占位」（mesh/卫星已接实测，蜂窝一直走随机占位值，`dataSource` 只能 SIMULATED）：
+
+- **新消息** `CELLULAR_LINK_STATUS`（msgId **30067**，LEN=11，CRC_EXTRA=13，由 `mavlink-crc-extra-gen.py` 按字段重算）：`timestamp` u32 ms / `latencyMs` u16 / `bandwidthKbps` u16 / `rssiDbm` i8 / `packetLossPct` u8 / `simFlag` u8；注册进 `MavlinkMessage` decode switch 与 `MavlinkMessageInfo.EXTENDED_INFOS`；`MavlinkCrcExtraTest.SIGNATURES` 补入 30067 并补回此前漏登的 30066（生成器早已输出、测试表漏登，签名表 58 行 / 120 例通过）；新增 `CellularLinkStatusMsgTest` 5 例。扩展消息口径 54→**55 条**、区间 30000–30066→**30000–30067**。
+- **sim 侧**：`SimConfig` 新增 `--cellular-link`（opt-in，默认关，既有默认遥测面不变；加入 BOOLEAN_FLAGS 不吞下一个参数）；新增 `CellularLinkSimulator`（按 `(sysid, nowMs)` 确定性生成、1Hz、`simFlag=1` 明标设备侧仿真来源）；`VirtualDrone` 仅在开关开启时创建并每 tick 驱动发送。新增 `CellularLinkTelemetryTest` 4 例（周期/有界/确定性、开关默认关与解析、真实 UDP 30067 往返、无开关不发 30067）。
+- **云端**：`LinkQualityMonitor` 新增 `onCellularLinkStatusEvent`（30067）→ CELLULAR 条目实测 `latencyMs/bandwidthKbps/rssiDbm/packetLossPct` 四字段（四项都是计分项），`measuredFields` 逐项记录、`simulated=false`，30s 过期/`removeDrone` 回退占位；`CommSituationController` 的 `dataSource=MEASURED` 自动成立。
+- **顺带修复（u32 时间戳新鲜度）**：三条实测帧的 `timestamp` 都是 u32 毫秒（epoch ms 编码截成低 32 位），旧判定 `now - ts > 30s` 在真实 epoch 时钟下恒为过期（≈1.7e12 ms）⇒ mesh/卫星/蜂窝实测字段实际永不生效（旧单测只用小时间戳所以没暴露）。新增 `LinkQualityMonitor.sampleAgeMs(now, ts)` 做模 2^32 年龄 `(now32-ts32)&0xFFFFFFFF`，`ts==0` 视为无效直接判过期；`LinkQualityMonitorMeasuredTest` +3（蜂窝四字段覆盖与归一化评分 63 / 卫星 epoch 时间戳经 u32 截断后仍新鲜 / 回绕边界与零时间戳）。
+- **文档**：README/ROADMAP/CHANGELOG、`docs/{architecture,integration-guide,sitl-integration,api-reference,project-review-2026-12-20,competitive-analysis,customer-onboarding-guide,product-brief,sales-pitch-deck,contributing-guide}.md` 与 `scripts/mavlink-compatibility-check.py` 文案同步；复核报告新增 §19 并更新 §17/§18 状态。
+- **计数**：mavlink-core +9（新消息单测 5 例 + CRC 签名表补 30066/30067 的参数化用例 +4）、cloud-backend +3、drone-sim +4（共 +16）；全仓 Java 6926→**6942**、cloud-backend 4627→**4630**、mavlink-core 545→**554**、drone-sim 1388→**1392**，文档计数按实测由 `gen-doc-counts.py` 同步。
+
 ### fix(security) — 租户面复核 Low 项收口：离线报警统计域隔离 + WS 逐域空帧/全局版本侧信道
 
 2027-01-02 收口独立复核（v1.0.9 节「仍留待后续（Low）」）遗留的两项租户面信息泄露：

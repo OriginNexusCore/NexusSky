@@ -249,6 +249,8 @@ public abstract class MavlinkMessage {
                 return ParamSet.decode(frame);
             case MeshPayloadMsg.ID:
                 return MeshPayloadMsg.decode(frame);
+            case CellularLinkStatusMsg.ID:
+                return CellularLinkStatusMsg.decode(frame);
             default:
                 return null; // 未知消息：由调用方决定忽略或透传
         }

@@ -1575,7 +1575,7 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 **GET /api/v1/comm-adapt/quality/{sysid}**
 - 路径参数: `sysid` (int) - 无人机系统 ID
 - 响应: 200 - `{sysid, overallScore:int, grade:"EXCELLENT"|"GOOD"|"FAIR"|"POOR"|"CRITICAL", bestLinkType:"MESH"|"SATELLITE"|"CELLULAR", simulated:boolean, dataSource:"SIMULATED"|"MEASURED", details:[{linkType,latencyMs,bandwidthKbps,rssiDbm,packetLossPct,jitterMs,timestamp,sysid,score,simulated:boolean,measuredFields:string[]}]}`；404 - 无人机未注册或无质量数据
-- 注意：mesh（邻居表 RSSI）与卫星（SAT_LINK_STATUS 延迟/带宽）链路指标已接入设备遥测——收到实测帧且在 30s 新鲜窗口内时 `dataSource=MEASURED`，`measuredFields` 逐字段标注哪些指标来自真实遥测；未列出的字段仍是占位值。蜂窝链路当前无逐机链路质量遥测帧，继续占位。`dataSource=SIMULATED` 的条目不得用于对外承诺。
+- 注意：mesh（邻居表 RSSI）、卫星（SAT_LINK_STATUS 延迟/带宽）与蜂窝（CELLULAR_LINK_STATUS 30067 延迟/带宽/RSSI/丢包）链路指标均已接入设备遥测——收到实测帧且在 30s 新鲜窗口内时 `dataSource=MEASURED`，`measuredFields` 逐字段标注哪些指标来自真实遥测；未列出的字段仍是占位值。蜂窝遥测由 `drone-sim --cellular-link`（默认关）以 `simFlag=1` 上报（真实模组接入前诚实标注仿真来源）；未开启时蜂窝仍为占位值。三类遥测帧的 `timestamp` 均为 u32 毫秒（epoch ms 低 32 位），服务端按模 2^32 计算样本年龄（49.7 天回绕安全）。`dataSource=SIMULATED` 的条目不得用于对外承诺。
 
 **POST /api/v1/comm-adapt/switch/{sysid}**
 - 请求体: `{targetLink:"MESH"|"SATELLITE"|"CELLULAR"}`

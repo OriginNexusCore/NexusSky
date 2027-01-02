@@ -361,7 +361,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **PendingAcks 影子等待者**：`expectMissionRequest` 把同一 `Pending` 挂在 MISSION_REQUEST / MISSION_REQUEST_INT 两个 key 下；旧 `offer` 只从命中的 key 移除，另一个 key 永久残留已完成等待者（泄漏 + 每次响应白遍历）。现在满足后 `removeEverywhere`，`discard` 清理空 key。新增 2 例。
 - **NTRIP 重连关旧连接**：旧实现重连直接 `new NtripClient` 丢弃引用，旧 socket 泄漏；`close()` 只 interrupt 不关 socket（read 阻塞要等 30s 超时才退出）。现在重连/关停都在 finally 关闭 client，`close()` 先关连接再 interrupt。新增 1 例（假 client 断言 close 次数）。
 - **审批写穿失败 fail-closed**：`persistTicket` 由吞 WARN 改为记 ERROR + 计数并返回布尔；`create` 失败撤单返回 null，`approve`/`reject` 失败回滚内存状态并返回新增 `Code.PERSIST_FAILED` → 控制器 503。后台路径（claim/recordAttempt/expire）记 ERROR 并计数，不阻断调度。新增 4 例（submit/approve/reject 失败 + 控制器 503）。
-- **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**2026-12-27 已修（部分）**：真实链路指标采集接设备遥测，见 §17（蜂窝仍占位）。
+- **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**2026-12-27 已修（部分）**：真实链路指标采集接设备遥测，见 §17（蜂窝仍占位）；**2027-01-02**：蜂窝也已接入 30067 遥测，见 §19。
 - **仍未闭合（本批明确不做）**：Mesh 载荷转发（已于 2026-12-26 经 #470 落地：MESH_PAYLOAD 30066 + 逐目的地转发）；以及 §5/§7 其余项（备份恢复演练与真机 T1；M9 端口已于 2026-12-26 经 #471 接线，见 §16）。（调度在线过滤/能力分、M11、CV 真值 id、存储回补、审计租户列、master required checks 已于后续批次修掉，见 §11–§14。）
 
 ## 13. 调度真实性 / M11 / CV 外源 / 必过检查批次（2026-12-23）
@@ -421,9 +421,9 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
   - LinkQuality 新增 measuredFields（逐字段记录哪些指标来自真实遥测；未列出的仍是占位值）；simulated 语义改为「无任何实测字段」。
   - calculateLinkScore 对带实测字段的条目只对实测指标计分并按权重归一化（占位随机数不扭曲实测结论）；AdaptiveRouter/FailoverManager 复用同一静态方法自动受益。
   - CommSituationController：dataSource=MEASURED 条件改为「任一链路含实测字段」；details 每条新增 measuredFields。
-  - 蜂窝（CELLULAR）当前无逐机链路质量遥测帧（CellTowerStatusMsg 是基站侧容量数据），继续占位——诚实标注，不编造。
+  - 蜂窝（CELLULAR）：**2027-01-02 已补**（见 §19）——CELLULAR_LINK_STATUS(30067)，sim `--cellular-link` opt-in 1Hz 上报（simFlag=1），LinkQualityMonitor 实测延迟/带宽/RSSI/丢包四字段；`CellTowerStatusMsg` 仍是基站侧容量数据、不混用。
 - **新增测试**：LinkQualityMonitorMeasuredTest 7 例（RSSI 覆盖/延迟带宽换算/不可见不采样/过期回退/移除清理/两种归一化计分）。
-- **仍未闭合**：蜂窝链路实测指标（需机载蜂窝模组遥测帧）；真机链路验证（按用户要求不做）。
+- **仍未闭合**：真机链路验证（按用户要求不做）；蜂窝改为真实机载模组上报（非 sim）同属真机边界。
 
 ## 18. 收尾状态总表（2026-12-28）
 
@@ -435,9 +435,35 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 多实例调度锁 | 未做 | §5.5 |
 | 分区表生产切换 | 蓝图 + 维护窗口 runbook（1M 行演练：切换 0.20 s / 回滚 0.17 s）；默认关，需停写窗口 | `deploy/postgres/flight_log_partitioning.sql`、`docs/rollback-runbook.md` §10 |
 | 真实值班平台 / UOM / ONVIF / 机巢 | 未联调 | §0 |
-| 蜂窝逐机遥测帧 | 仍占位；mesh/卫星已接实测（#472） | §17 |
+| 蜂窝逐机遥测帧 | 已闭合（2027-01-02）：CELLULAR_LINK_STATUS(30067) + sim `--cellular-link` + LinkQualityMonitor 四字段实测；另修三类实测帧 u32 时间戳新鲜度（此前真实时钟下恒过期） | §19 |
 | 真机 T1 | 0 项（按用户要求不做） | §1.2 |
 | 计费 / 发票 | pending | `docs/stage-facts.json` |
 | `check-release-config.py` | 仍只部分校验 | §5.4 |
 
-已完成并合并的收口批次：§9（权限/发布 P0）、§10–§13（失败路径/通信/调度/M11/CV）、§14（CV 真值 id）、§15（发布 runbook + 41 必过检查）、§16（M9 四端口）、§17（通信质量实测）；另 #457（JSONL 自动回补 + 审计 `tenant_id`）、#462、#464（LoRa sender id + 一键应急选机）、#465（NTRIP 关停竞态）、#470/#475（Mesh 载荷逐跳转发）、#474（发布链三处断点）、#477（21.6 GiB 备份演练）；#502（前端 UX 三小项，2027-01-01：`RocPanel`/`SensingPanel` 收编 `api.js`、`ui-audit` 导航失败非零退出、`useUI` 首次默认调度工作台；原表「前端 UX 小项」行因此移除）、#503（外部审计确认的文档漂移对齐 + 测绘照片假 URL 清理）。
+已完成并合并的收口批次：§9（权限/发布 P0）、§10–§13（失败路径/通信/调度/M11/CV）、§14（CV 真值 id）、§15（发布 runbook + 41 必过检查）、§16（M9 四端口）、§17（通信质量实测）；另 #457（JSONL 自动回补 + 审计 `tenant_id`）、#462、#464（LoRa sender id + 一键应急选机）、#465（NTRIP 关停竞态）、#470/#475（Mesh 载荷逐跳转发）、#474（发布链三处断点）、#477（21.6 GiB 备份演练）；#502（前端 UX 三小项，2027-01-01：`RocPanel`/`SensingPanel` 收编 `api.js`、`ui-audit` 导航失败非零退出、`useUI` 首次默认调度工作台；原表「前端 UX 小项」行因此移除）、#503（外部审计确认的文档漂移对齐 + 测绘照片假 URL 清理）；2027-01-02 蜂窝逐机链路质量遥测接入与 u32 时间戳新鲜度修复（见 §19）。
+
+## 19. 蜂窝逐机链路质量遥测接入（2027-01-02）
+
+收口 §17/§18 遗留的最后一条仓内「仍占位」项，并修复既有实测路径的时间戳新鲜度缺陷：
+
+- **新消息**：`CELLULAR_LINK_STATUS`（30067，LEN=11，CRC_EXTRA=13，`mavlink-crc-extra-gen.py` 重算）：
+  timestamp u32 / latencyMs u16 / bandwidthKbps u16 / rssiDbm i8 / packetLossPct u8 / simFlag u8；
+  `MavlinkMessageInfo.EXTENDED_INFOS` 与 `MavlinkMessage` decode 注册；`MavlinkCrcExtraTest.SIGNATURES`
+  补入 30067 并补回此前漏登的 30066（生成器早已输出、测试表未跟上），签名表 58 行 / 120 例通过；
+  新增 `CellularLinkStatusMsgTest` 5 例。扩展消息口径 54→55 条、区间 30000–30066→30000–30067。
+- **sim 侧**：`SimConfig --cellular-link`（opt-in，默认关；既有默认遥测面不变）+ `CellularLinkSimulator`
+  （确定性、1Hz、simFlag=1 明标仿真来源）；`VirtualDrone` 仅在开关开启时创建并每 tick 驱动发送。
+  `CellularLinkTelemetryTest` 4 例：周期/有界/确定性、开关默认关与解析、真实 UDP 收到 30067、无开关不发 30067。
+- **云端**：`LinkQualityMonitor.onCellularLinkStatusEvent` → CELLULAR 实测四字段
+  （延迟/带宽/RSSI/丢包，均为计分项），`measuredFields` 逐项记录、`simulated=false`；
+  30s 过期 / `removeDrone` 回退占位；`CommSituationController` 的 `dataSource=MEASURED` 自动生效。
+- **u32 时间戳新鲜度修复**：三类遥测帧（mesh 邻居表 / 卫星状态 / 蜂窝状态）的 timestamp 均为 u32
+  （epoch ms 低 32 位），旧判定 `now - ts > 30s` 在真实时钟下恒过期（≈1.7e12 ms）⇒ mesh/卫星实测字段
+  实际永不生效（旧单测只用小时间戳掩盖）。改为 `sampleAgeMs(now, ts) = ((now & 0xFFFFFFFF) - (ts & 0xFFFFFFFF)) & 0xFFFFFFFF`；
+  `ts == 0` 视为缺失/无效直接判过期。`LinkQualityMonitorMeasuredTest` +3（蜂窝四字段覆盖与归一化评分 /
+  卫星 epoch 时间戳经线上 u32 截断后仍新鲜 / 回绕边界与零时间戳）。
+- **口径**：扩展消息 54→55 条、msgId 区间 30000–30066→30000–30067（README / architecture / integration-guide /
+  sitl-integration / competitive-analysis / customer-onboarding-guide / product-brief / sales-pitch-deck /
+  contributing-guide / ROADMAP 与 `mavlink-compatibility-check.py` 文案同步）；sim 默认不开启
+  `--cellular-link` 时蜂窝仍为占位值，`simFlag=1` 明标设备侧仿真。
+- **仍未闭合（不变）**：真实机载蜂窝模组遥测接入（需真机/真模组，按用户要求不做真机验证）；其它外部边界见 §18。

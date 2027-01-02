@@ -1,6 +1,6 @@
 # NexusSky 系统架构
 
-> **版本**：v1.1 | **日期**：2026-12-28（v1.0 2026-09-17；v1.1 补 `orchestration-core` / `sdk-java` / `regulator-sim` 三个模块、JWT RS256 口径与 30064–30066 消息）
+> **版本**：v1.2 | **日期**：2027-01-02（v1.0 2026-09-17；v1.1 补 `orchestration-core` / `sdk-java` / `regulator-sim` 三个模块、JWT RS256 口径与 30064–30066 消息；v1.2 补 30067 CELLULAR_LINK_STATUS 逐机蜂窝链路质量遥测）
 
 > **定位**：NexusSky（天枢）是兼容多厂商飞控协议（MAVLink 中立）的**多机协同调度云平台中间件**——
 > 客户自带飞机，平台提供机队注册、任务编排、链路组网与应急指挥的中间层能力（完整表述见
@@ -260,3 +260,4 @@ graph TB
 | 30057-30059 | AlarmTrigger/AlarmAck/SurveillanceStatus | 4a | 安防报警 |
 | 30060-30063 | QoSRouteDecision/ClusterFormation/DisasterModeStatus/BuzzerControl | P2 | 灾害应急通讯组网扩展 |
 | 30064-30066 | ThermalHotspot / PayloadEnvStatus / MeshPayload | M3 / 遥感环境 / M5 | 热成像热点 / 遥感设备环境读数 / Mesh 业务载荷（逐目的地转发） |
+| 30067 | CellularLinkStatus | 通信质量 | 逐机蜂窝链路质量遥测（延迟/带宽/RSSI/丢包，simFlag 标仿真来源） |
