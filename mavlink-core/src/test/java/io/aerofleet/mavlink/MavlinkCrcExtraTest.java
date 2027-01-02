@@ -131,6 +131,8 @@ class MavlinkCrcExtraTest {
         {30061, "CLUSTER_FORMATION", new Field[]{F(U32, "timestamp"), F(U16, "clusterRadius"), F(U8, "clusterId"), F(U8, "clusterHead"), F(U8, "members", 8), F(U8, "memberCount"), F(U8, "reserved")}},
         {30062, "DISASTER_MODE_STATUS", new Field[]{F(U32, "timestamp"), F(U8, "mode"), F(U8, "triggerReason"), F(U8, "affectedNodes"), F(U8, "recoveryRate")}},
         {30063, "BUZZER_CONTROL", new Field[]{F(U8, "sysid"), F(U8, "on"), F(U8, "pattern"), F(U8, "volume"), F(U16, "durationSec"), F(U8, "reserved")}},
+        {30066, "MESH_PAYLOAD", new Field[]{F(U8, "sourceSysid"), F(U8, "targetSysid"), F(U8, "ttl"), F(U8, "hopCount"), F(U16, "payloadId"), F(U8, "payloadType"), F(U8, "payloadLen"), F(U8, "payload", 64)}},
+        {30067, "CELLULAR_LINK_STATUS", new Field[]{F(U32, "timestamp"), F(U16, "latencyMs"), F(U16, "bandwidthKbps"), F(I8, "rssiDbm"), F(U8, "packetLossPct"), F(U8, "simFlag")}},
     };
 
     static Stream<Object[]> customMessages() {
@@ -307,6 +309,8 @@ class MavlinkCrcExtraTest {
             case 30061 -> "ClusterFormationMsg";
             case 30062 -> "DisasterModeStatusMsg";
             case 30063 -> "BuzzerControlMsg";
+            case 30066 -> "MeshPayloadMsg";
+            case 30067 -> "CellularLinkStatusMsg";
             default -> null;
         };
         if (cls == null) {

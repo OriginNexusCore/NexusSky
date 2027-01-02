@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.commadapt;
 
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.mavlink.messages.CellularLinkStatusMsg;
 import io.aerofleet.mavlink.messages.MeshNeighborTableMsg;
 import io.aerofleet.mavlink.messages.SatLinkStatusMsg;
 import org.slf4j.Logger;
@@ -27,10 +28,12 @@ import java.util.concurrent.ThreadLocalRandom;
  * <ul>
  *   <li><b>实测层</b>：监听设备遥测帧——mesh 邻居表（{@link MeshNeighborTableMsg}，
  *       实测 RSSI）与卫星链路状态（{@link SatLinkStatusMsg}，实测延迟/带宽），
+ *       蜂窝链路状态（{@link CellularLinkStatusMsg}，实测延迟/带宽/RSSI/丢包）——
  *       覆盖对应字段并记入 {@code measuredFields}；样本超过
- *       {@link #MEASURED_STALENESS_MS} 未刷新则视为过期，回退占位值。</li>
- *   <li><b>占位层</b>：无实测覆盖的指标（以及蜂窝链路——当前无逐机链路质量遥测帧）
- *       仍由随机占位值填充，整条 {@code simulated} 语义见 {@link LinkQuality}。</li>
+ *       {@link #MEASURED_STALENESS_MS} 未刷新则视为过期，回退占位值。
+ *       帧内时间戳是 u32 毫秒（epoch ms 低 32 位），年龄计算见 {@link #sampleAgeMs}。</li>
+ *   <li><b>占位层</b>：无实测覆盖的指标仍由随机占位值填充，整条 {@code simulated}
+ *       语义见 {@link LinkQuality}（如三条链路都未实测，或某链路只覆盖了部分指标）。</li>
  * </ul>
  *
  * @see LinkQuality
@@ -107,6 +110,25 @@ public class LinkQualityMonitor {
                 LinkQuality.F_BANDWIDTH_KBPS, msg.bandwidthMbps * 1000.0);
         measuredData.computeIfAbsent(event.getSysid(), k -> new ConcurrentHashMap<>())
                 .put(LinkQuality.LinkType.SATELLITE, new MeasuredSample(msg.timestamp, values));
+    }
+
+    /**
+     * 蜂窝链路状态遥测（CELLULAR_LINK_STATUS 30067）→ 实测延迟/带宽/信号/丢包。
+     * <p>四个指标都是计分项（延迟 40% / 带宽 30% / 丢包 20% / RSSI 10%），因此一条 CELLULAR
+     * 记录会带着这四个 measuredFields 且 {@code simulated=false}；抖动不在计分项内、帧也不携带，
+     * 仍走占位值（与卫星链路的未测字段同口径）。帧内时间戳为 u32 ms，年龄按
+     * {@link #sampleAgeMs} 做回绕安全计算。</p>
+     */
+    @EventListener(condition = "#event.msgId == T(io.aerofleet.mavlink.messages.CellularLinkStatusMsg).ID")
+    public void onCellularLinkStatusEvent(MavlinkMessageEvent event) {
+        CellularLinkStatusMsg msg = (CellularLinkStatusMsg) event.getMessage();
+        Map<String, Double> values = Map.of(
+                LinkQuality.F_LATENCY_MS, (double) msg.latencyMs,
+                LinkQuality.F_BANDWIDTH_KBPS, (double) msg.bandwidthKbps,
+                LinkQuality.F_RSSI_DBM, (double) msg.rssiDbm,
+                LinkQuality.F_PACKET_LOSS_PCT, (double) msg.packetLossPct);
+        measuredData.computeIfAbsent(event.getSysid(), k -> new ConcurrentHashMap<>())
+                .put(LinkQuality.LinkType.CELLULAR, new MeasuredSample(msg.timestamp, values));
     }
 
 
@@ -218,7 +240,7 @@ public class LinkQualityMonitor {
      * （整条回退占位值——宁可诚实标注"模拟"，也不用旧值冒充实测）。
      */
     private static Set<String> applyMeasured(LinkQuality lq, MeasuredSample sample, long now) {
-        if (sample == null || now - sample.timestamp() > MEASURED_STALENESS_MS) {
+        if (sample == null || sampleAgeMs(now, sample.timestamp()) > MEASURED_STALENESS_MS) {
             return java.util.Collections.emptySet();
         }
         java.util.Set<String> measured = new java.util.LinkedHashSet<>();
@@ -243,6 +265,24 @@ public class LinkQualityMonitor {
             measured.add(LinkQuality.F_RSSI_DBM);
         }
         return measured;
+    }
+
+    /**
+     * 计算实测样本年龄（ms），兼容帧内 u32 时间戳（epoch ms 低 32 位，约 49.7 天回绕）。
+     * <p><b>为什么不能直接 {@code now - timestamp}</b>：{@link MeshNeighborTableMsg} /
+     * {@link SatLinkStatusMsg} / {@link CellularLinkStatusMsg} 的 {@code timestamp} 字段都是
+     * u32 毫秒——编码时 epoch ms 被截成低 32 位（解码值 ≤ 2^32-1），而采集侧 {@code now} 是完整
+     * epoch ms（~1.7e12）。直接相减恒得 ~1.7e12，远超 30s 新鲜窗口 ⇒ 真实时钟下所有实测样本
+     * 都会被判过期、实测字段永不生效（此前单测只用小时间戳，没暴露这条）。这里两端都取低 32 位做
+     * 模 2^32 差，得到真实年龄（0..2^32-1 ms）。</p>
+     * <p>{@code timestamp == 0} 视为缺失/无效（短帧缺字段解码的默认值），返回
+     * {@link Long#MAX_VALUE} 直接判过期，避免回绕瞬间把缺时间戳的帧误判为新鲜。</p>
+     */
+    static long sampleAgeMs(long nowMs, long timestamp) {
+        if (timestamp == 0L) {
+            return Long.MAX_VALUE;
+        }
+        return ((nowMs & 0xFFFFFFFFL) - (timestamp & 0xFFFFFFFFL)) & 0xFFFFFFFFL;
     }
 
     /**

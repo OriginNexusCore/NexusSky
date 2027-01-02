@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.commadapt;
 
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.mavlink.messages.CellularLinkStatusMsg;
 import io.aerofleet.mavlink.messages.MeshNeighborTableMsg;
 import io.aerofleet.mavlink.messages.SatLinkStatusMsg;
 import org.junit.jupiter.api.DisplayName;
@@ -149,5 +150,65 @@ class LinkQualityMonitorMeasuredTest {
         int expected = (int) Math.round(
                 Math.max(0, Math.min(100, ((-60.0 + 100) / 80.0) * 100)));
         assertEquals(expected, LinkQualityMonitor.calculateLinkScore(mesh));
+    }
+
+    // ===== 2027-01-02：蜂窝逐机遥测 + u32 时间戳新鲜度 =====
+
+    @Test
+    @DisplayName("蜂窝遥测：延迟/带宽/RSSI/丢包四项实测覆盖 CELLULAR，measuredFields 逐项记录、simulated=false")
+    void cellularEvent_coversFourScoredFields() {
+        int sysid = 21;
+        monitor.onCellularLinkStatusEvent(event(sysid, CellularLinkStatusMsg.simulated(
+                System.currentTimeMillis(), 48, 520, -72, 2)));
+
+        List<LinkQuality> qualities = monitor.collectQuality(sysid);
+        LinkQuality cellular = qualities.stream()
+                .filter(q -> q.getLinkType() == LinkQuality.LinkType.CELLULAR)
+                .findFirst().orElseThrow();
+
+        assertEquals(48.0, cellular.getLatencyMs());
+        assertEquals(520.0, cellular.getBandwidthKbps());
+        assertEquals(-72.0, cellular.getRssiDbm());
+        assertEquals(2.0, cellular.getPacketLossPct());
+        assertTrue(cellular.getMeasuredFields().containsAll(List.of(
+                LinkQuality.F_LATENCY_MS, LinkQuality.F_BANDWIDTH_KBPS,
+                LinkQuality.F_RSSI_DBM, LinkQuality.F_PACKET_LOSS_PCT)));
+        assertFalse(cellular.isSimulated(), "含实测字段的蜂窝条目不应标为纯模拟");
+        // 四条目测：按权重归一化后评分（延迟 90.4×0.4 + 带宽 26×0.3 + 丢包 80×0.2 + RSSI 35×0.1）
+        assertEquals(63, LinkQualityMonitor.calculateLinkScore(cellular));
+        // 其余两条链路没有遥测来源，保持纯模拟
+        assertTrue(qualities.stream()
+                .filter(q -> q.getLinkType() != LinkQuality.LinkType.CELLULAR)
+                .allMatch(LinkQuality::isSimulated));
+    }
+
+    @Test
+    @DisplayName("epoch 毫秒时间戳经 u32 截断后仍判新鲜（真实时钟回归；否则既有 mesh/卫星实测恒过期）")
+    void satWireEpochTimestampIsFreshAfterU32Truncation() {
+        int sysid = 23;
+        long now = 1_800_000_000_000L;
+        // 构造对象时 timestamp 放宽 32 位；再走一遍 encode→decode，与真实 UDP 入站一致
+        SatLinkStatusMsg wire = new SatLinkStatusMsg(
+                3, 1, 45, 180, 250, 4, 0L, 2, now, 1);
+        var frame = wire.toFrame(sysid, 1, 0);
+        SatLinkStatusMsg decoded = SatLinkStatusMsg.decode(frame);
+        assertTrue(decoded.timestamp < (1L << 32), "线上 u32 时间戳应已被截断");
+
+        monitor.onSatLinkStatusEvent(event(sysid, decoded));
+        LinkQuality sat = monitor.collectQuality(sysid, now + 1_000L).stream()
+                .filter(q -> q.getLinkType() == LinkQuality.LinkType.SATELLITE)
+                .findFirst().orElseThrow();
+        assertEquals(250.0, sat.getLatencyMs(), "u32 截断后的样本必须仍被判定为新鲜");
+        assertFalse(sat.isSimulated());
+    }
+
+    @Test
+    @DisplayName("u32 时间戳回绕安全：跨 2^32 边界年龄正确；timestamp=0 判过期")
+    void u32SampleAgeIsWrapAware() {
+        long ts = 0xFFFFF000L;
+        assertEquals(1_000L, LinkQualityMonitor.sampleAgeMs(ts + 1_000L, ts));
+        assertEquals(LinkQualityMonitor.MEASURED_STALENESS_MS + 1L,
+                LinkQualityMonitor.sampleAgeMs(ts + LinkQualityMonitor.MEASURED_STALENESS_MS + 1L, ts));
+        assertEquals(Long.MAX_VALUE, LinkQualityMonitor.sampleAgeMs(1_800_000_000_000L, 0L));
     }
 }

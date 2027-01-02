@@ -275,6 +275,8 @@ public final class VirtualDrone implements AutoCloseable {
     private final SatRelayEngine satRelayEngine;
     /** sat-relay 引擎启用标志（config.satRelayEnabled 的快照，避免 tickOnce 每次读 config）。 */
     private final boolean satRelayEnabled;
+    /** 逐机蜂窝链路质量遥测（--cellular-link）：null 当 !config.cellularLinkEnabled（既有行为不变）。 */
+    private final CellularLinkSimulator cellularLinkSimulator;
     /**
      * M8 复杂地形适配引擎（FR-01~33）：null 当 !config.terrainAdaptEnabled（既有行为不变，DFX 4.5）。
      * 由构造器创建，terrainGrid 可由外部建图后注入。
@@ -464,6 +466,13 @@ public final class VirtualDrone implements AutoCloseable {
         } else {
             this.satRelayEngine = null;
             this.satRelayEnabled = false;
+        }
+        // 逐机蜂窝链路质量遥测（--cellular-link）：opt-in，1Hz 发送 CELLULAR_LINK_STATUS(30067)
+        if (config.cellularLinkEnabled) {
+            this.cellularLinkSimulator = new CellularLinkSimulator(config.sysid, this::send);
+            SimLog.info("cellular link telemetry enabled: sysid=" + config.sysid + " (simFlag=1)");
+        } else {
+            this.cellularLinkSimulator = null;
         }
         // M8 地形适配引擎创建（FR-01）：config.terrainAdaptEnabled 时创建，否则 null（DFX 4.5 既有行为不变）
         if (config.terrainAdaptEnabled) {
@@ -1498,6 +1507,10 @@ public final class VirtualDrone implements AutoCloseable {
         if (satRelayEnabled) {
             satRelayEngine.updateGroundPosition(physics.lat(), physics.lon());
             satRelayEngine.tick(nowMs);
+        }
+        // 逐机蜂窝链路质量遥测（--cellular-link）：1Hz 上报 CELLULAR_LINK_STATUS(30067)
+        if (cellularLinkSimulator != null) {
+            cellularLinkSimulator.tick(nowMs);
         }
 
         // M6 移动基站载荷 tick 驱动（FR-CT-01 / FR-NFR-PERF-04）：

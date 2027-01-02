@@ -27,7 +27,7 @@
 
 | 模块 | 技术 | 职责 | 替换为真硬件时 |
 |---|---|---|---|
-| `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 二进制协议栈（帧/CRC/消息编解码/UDP 传输，标准消息 + M0a–P2 扩展消息 30000–30066，共 54 条），**545 个单测，CRC 与官方逐字节一致** | 不需要换——PX4 原生说 MAVLink |
+| `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 二进制协议栈（帧/CRC/消息编解码/UDP 传输，标准消息 + M0a–P2 扩展消息 30000–30067，共 55 条），**554 个单测，CRC 与官方逐字节一致** | 不需要换——PX4 原生说 MAVLink |
 | `orchestration-core` | 纯 Java 17（仅 JDK） | 应急任务编排引擎（M9）：五阶段计划器（灾情测绘→覆盖规划→组网部署→持续服务→自愈）+ 覆盖优化 + 优先级/重规划，与仿真/云端解耦，宿主经端口接入 | 不需要换——真机执行由 cloud-backend 端口注入 |
 | `drone-sim` | 纯 Java 17 | 虚拟四轴：任务上传(Mission Protocol)、ARM/起飞/航点飞行/RTL 状态机、遥测 1-5Hz 广播 | 换成真飞控，UDP 端口不变 |
 | `cloud-backend` | Spring Boot 3.5 | MAVLink 设备网关、机队注册表、任务上传客户端、REST API（440 端点）、WebSocket 推送、JWT 安全认证、多租户隔离、应急编排引擎 | 不需要换 |
@@ -584,10 +584,11 @@ ESP-NOW 用于近距离低延迟机间通讯（百元级），LoRa 用于远距�
 | 30064 | M3 | ThermalHotspot |
 | 30065 | M2 | PayloadEnvStatus |
 | 30066 | M5 | MeshPayloadMsg |
+| 30067 | 通信质量 | CellularLinkStatus |
 
-> 上表 22 行覆盖全部 **54 条**自定义消息（M0b/M1/M2/M3/M4/M5/M6/M7/M8/M9/M10/M11/
-> M12/M13/4a/P2），与 `MavlinkMessageInfo.EXTENDED_INFOS` 中 30000–30100 段的 54 个
-> 条目一一对应。此前本表漏列 30048–30056（9 条），即 M10–M13 全部消息，以及 30064–30066；
+> 上表 23 行覆盖全部 **55 条**自定义消息（M0b/M1/M2/M3/M4/M5/M6/M7/M8/M9/M10/M11/
+> M12/M13/4a/P2/通信质量），与 `MavlinkMessageInfo.EXTENDED_INFOS` 中 30000–30100 段的 55 个
+> 条目一一对应。此前本表漏列 30048–30056（9 条），即 M10–M13 全部消息，以及 30064–30067；
 > RID 用的 `OPEN_DRONE_ID_*`（12900–12915）是官方 msgId，不计入本表。
 
 ## 飞行日志（flightlog，JSONL 落盘）
@@ -720,7 +721,7 @@ SITL（真固件软件在环）接入步骤见 [docs/sitl-integration.md](docs/s
 NexusSky/
 ├── mavlink-core/        协议栈（无依赖，可直接复用到任何 Java 项目）
 │   ├── MavlinkFrame / MavlinkParser / MavlinkCrc / MavlinkMessageInfo
-│   ├── messages/        标准 MAVLink 消息 + 扩展消息（30000–30066 段）
+│   ├── messages/        标准 MAVLink 消息 + 扩展消息（30000–30067 段）
 │   ├── enums/MavEnums  官方枚举常量
 │   └── transport/      UDP 传输
 ├── orchestration-core/  应急任务编排引擎（M9 五阶段计划器；仅依赖 JDK，与仿真/云端解耦）
@@ -753,14 +754,14 @@ NexusSky/
 
 | 模块 | 单测数 |
 |---|---|
-| `mavlink-core` | 545 |
+| `mavlink-core` | 554 |
 | `orchestration-core` | 126 |
-| `drone-sim` | 1388 |
+| `drone-sim` | 1392 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4627 |
+| `cloud-backend` | 4630 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6926** |
+| **总计** | **6942** |
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写
 3230），根因不是"忘了改"而是没有任何信号会变红：加测试不会让文档过期这件事变红。
@@ -926,7 +927,7 @@ NexusSky/
   （曾起飞 + 相对高度回地），非任务状态机回调。
 - 模拟器使用简化气动模型（物理引擎 v2 已加入加速度/协调转弯/bank/姿态，但非真飞控级气动）
 - 微服务/K8s 暂不引入：模块化单体已够当前规模，拆分时机见设计文档讨论
-- MAVLink 核心消息 + 相机协议族（259/260/262/263/271）+ 扩展消息（30000–30066）；接真机时按需在 `MavlinkMessageInfo` + `messages/` 扩展
+- MAVLink 核心消息 + 相机协议族（259/260/262/263/271）+ 扩展消息（30000–30067）；接真机时按需在 `MavlinkMessageInfo` + `messages/` 扩展
 - **链路签名（MAVLink v2 signing）自 2026-10-01 起与官方逐字节对等**：签名块 13 字节
   （LINK_ID 1 + TIMESTAMP 6 **小端** + SIGNATURE 6 = `sha256_48`，即
   `SHA-256(secret + 帧头至CRC + linkId + timestamp)` 前 6 字节），重放规则改为"同流严格递增
